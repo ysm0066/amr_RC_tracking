@@ -1,0 +1,49 @@
+# ROS 2 / colcon
+/build/
+/install/
+/log/
+rosbag2_*/
+*.db3
+*.mcap
+
+# Python / Jupyter
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# 로컬 환경 설정
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+.DS_Store
+
+# 별도 Git 저장소인 수업 자료
+/to_students/
+
+# 카메라 촬영본과 검토 결과
+/captures/
+/captures_selected/
+capture_review_*.csv
+capture_review_*.html
+/output/
+
+# 데이터셋 설정(data.yaml)은 유지
+/merged_dataset/*
+!/merged_dataset/data.yaml
+/new_dataset/*
+!/new_dataset/data.yaml
+/yolo_training/car_chase_yolo/new_dataset/*
+!/yolo_training/car_chase_yolo/new_dataset/data.yaml
+new_dataset.zip
+/yolo_training/**/*.zip
+maps.zip
+
+# YOLO 학습 결과와 모델 가중치
+runs/
+*.pt
