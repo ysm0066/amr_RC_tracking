@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-TurtleBot4 OAK-D + YOLO26n V3 단계별 추종 실습 (외부 웹캠, Nav2 미사용).
+TurtleBot4 OAK-D + YOLO26n V3 단계별 추종 실습.
 
 python3 follow_rccar_v3.py --ros-args -r __ns:=/robot3 -p stage:=detect
   detect : 영상과 거리만 확인. 언도킹과 속도 발행을 하지 않는다.
   turn   : start를 받으면 필요시 언도킹한 뒤 회전만 한다.
   follow : RGB/Depth 정렬을 확인하고 -p aligned:=true 지정 후 start로 추종.
-각 단계는 종료 후 다시 선택한다. Nav2 및 다른 속도 제어기를 먼저 중지한다.
+  handoff: aligned:=true 필요. webcam_to_pose의 Nav2 취소 확인 후에만 추종.
+각 단계는 종료 후 다시 선택한다. 단독 추종 시 다른 속도 제어기를 먼저 중지한다.
 ros2 topic pub --once --keep-alive 3 /robot3/follow_event std_msgs/msg/String "{data: start}"
 ros2 topic pub --once --keep-alive 3 /robot3/follow_event std_msgs/msg/String "{data: stop}"
 실행 중 조절 예시 (재시작하면 기본값 또는 실행 인자로 복귀)
@@ -44,6 +45,7 @@ from rclpy.signals import SignalHandlerOptions
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, CompressedImage, Image, LaserScan
 from std_msgs.msg import String
+from std_srvs.srv import Trigger
 from tf2_geometry_msgs import do_transform_point
 from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer, TransformException
@@ -207,9 +209,10 @@ class FollowRccar(Node):
         self.search_start = -math.inf
         self.dock_time = -math.inf
         self.aligned = self.declare_parameter('aligned', False).value
-        if self.stage not in ('detect', 'turn', 'follow'):
-            raise ValueError('stage는 detect, turn, follow 중 하나입니다.')
-        if self.stage == 'follow' and not self.aligned:
+        self.handoff = self.stage == 'handoff'
+        if self.stage not in ('detect', 'turn', 'follow', 'handoff'):
+            raise ValueError('stage는 detect, turn, follow, handoff 중 하나입니다.')
+        if self.stage in ('follow', 'handoff') and self.aligned is not True:
             raise ValueError('detect에서 RGB/Depth 정렬을 확인한 뒤 -p aligned:=true 지정')
         self.standoff = self._number('standoff', 0.8)
         self.max_speed = self._number('max_speed', 0.3)
@@ -255,6 +258,9 @@ class FollowRccar(Node):
         self.sighting = None            # 마지막으로 RCcar를 본 기록
         self.clearance = None
         self.scan_time = -math.inf
+        self.handoff_stopped = False
+        self.handoff_hits = 0
+        self.last_detection = -math.inf
 
         # --- 토픽: 이름 앞에 "/"가 없어서 __ns:=/robot3이면 /robot3/... 이 된다 ---
         self.create_subscription(String, 'follow_event', self._on_event, 10)
@@ -275,6 +281,11 @@ class FollowRccar(Node):
         self.undock_client = None
         if self.stage != 'detect':
             self.cmd_pub = self.create_publisher(TwistStamped, 'cmd_vel', 1)
+        if self.handoff:
+            self.status_pub = self.create_publisher(String, 'follow_status', 1)
+            self.create_timer(0.1, self.status_callback)
+            self.create_service(Trigger, 'follow_takeover', self.takeover_callback)
+        elif self.stage != 'detect':
             self.undock_client = ActionClient(self, Undock, 'undock')
         self.debug_pub = self.create_publisher(CompressedImage, 'follow_detection/compressed', 1)
         self.create_timer(CONTROL_PERIOD_S, self._control)
@@ -282,6 +293,8 @@ class FollowRccar(Node):
         self.create_timer(DETECT_PERIOD_S, self._detect,
                           callback_group=MutuallyExclusiveCallbackGroup())
         prompt = '영상 확인 전용' if self.stage == 'detect' else 'follow_event start 대기'
+        if self.handoff:
+            prompt = 'OAK-D 감지 중 · webcam_to_pose 전환 대기 (수동 start 비활성)'
         self.get_logger().info(f'{self.stage} | {model_path} | {prompt}')
         self.log_settings()
 
@@ -329,6 +342,39 @@ class FollowRccar(Node):
 
     # ------------------------------------------------------------ 데이터 받기
 
+    def handoff_status(self):
+        """대기 중에는 상태만 알리고 Nav2의 속도 명령에 개입하지 않는다."""
+        if self.closing or self.handoff_stopped:
+            return 'stopped'
+        if self.state != IDLE:
+            return 'active'
+        now = time.monotonic()
+        if (self.docked is not False or now - self.dock_time > 3.0
+                or now - self.scan_time > SENSOR_TIMEOUT_S or self.clearance is None
+                or now - self.odom_time > ODOM_TIMEOUT_S
+                or now - self.frame_time > SIGHTING_TIMEOUT_S):
+            return 'waiting'
+        target = self._current_target()
+        if (self.handoff_hits >= MIN_HITS and target is not None
+                and target.time == self.last_detection and target.distance is not None
+                and math.isfinite(target.distance) and math.isfinite(target.bearing)):
+            return 'detected'
+        return 'ready'
+
+    def status_callback(self):
+        self.status_pub.publish(String(data=self.handoff_status()))
+
+    def takeover_callback(self, request, response):
+        # Nav2 종료를 기다리는 동안 차가 사라졌다면 제자리 탐색도 시작하지 않는다.
+        if self.handoff_status() != 'detected':
+            response.message = '새로운 RC카 감지 또는 센서 상태가 확인되지 않아 정지합니다.'
+            return response
+        self.state = FOLLOW
+        response.success = True
+        response.message = 'OAK-D 추종 시작'
+        self.get_logger().info(response.message)
+        return response
+
     def _on_event(self, msg):
         """시작(start)과 정지(stop) 이벤트를 받는다."""
         if self.closing:
@@ -337,7 +383,9 @@ class FollowRccar(Node):
         if self.stage == 'detect':
             self.get_logger().info('detect 단계에서는 이동 명령을 무시합니다.')
             return
-        if event == 'stop':
+        if self.handoff and event != 'stop':
+            self.get_logger().warn('handoff에서는 webcam_to_pose만 추종을 시작할 수 있습니다.')
+        elif event == 'stop':
             self._finish('stop 이벤트를 받아 멈춥니다.')
         elif event == 'start' and self.state == IDLE:
             now = time.monotonic()
@@ -370,7 +418,20 @@ class FollowRccar(Node):
         self.camera_info = msg
 
     def _on_frame(self, rgb_msg, depth_msg):
-        self.frame = (rgb_msg, depth_msg, time.monotonic())
+        if self.handoff:
+            # 시간 동기화와 별개로 RGB에 정렬된 깊이 영상과 최신 시각을 확인한다.
+            stamp = self.get_clock().now()
+            if (depth_msg.header.frame_id != rgb_msg.header.frame_id
+                    or any(abs((stamp - Time.from_msg(msg.header.stamp)).nanoseconds)
+                           > SIGHTING_TIMEOUT_S * 1e9
+                           for msg in (rgb_msg, depth_msg))):
+                self.get_logger().warn('OAK-D 영상 정렬 또는 시각 확인 필요', throttle_duration_sec=3.0)
+                return
+        received = time.monotonic()
+        if self.handoff:
+            age = (stamp - Time.from_msg(rgb_msg.header.stamp)).nanoseconds / 1e9
+            received -= max(0.0, age)
+        self.frame = (rgb_msg, depth_msg, received)
 
     # ------------------------------------------------------------ RCcar 찾기
 
@@ -432,12 +493,23 @@ class FollowRccar(Node):
             found.append((confidence, distance, bearing, point))
             regions.append(box)
             self._draw(rgb, box, confidence, distance)
-        # 언도킹 전에 들어온 결과는 추종에 사용하지 않는다.
-        if self.state in (SEARCH, FOLLOW) and now >= self.search_start:
+        # 인계 대기 중에는 거리와 TF까지 유효한 연속 감지만 센다.
+        if self.handoff and self.state == IDLE and not self.handoff_stopped:
+            self._remember(found, now, rgb_msg.header)
+            target = self._current_target()
+            if (target is not None and target.time == now and target.distance is not None
+                    and math.isfinite(target.distance) and math.isfinite(target.bearing)):
+                consecutive = 0 < now - self.last_detection < SIGHTING_TIMEOUT_S
+                self.handoff_hits = self.handoff_hits + 1 if consecutive else 1
+                self.last_detection = now
+            else:
+                self.handoff_hits = 0
+        elif self.state in (SEARCH, FOLLOW) and now >= self.search_start:
             self._remember(found, now, rgb_msg.header)
         self.frame_time = now
         speed, turn = self.command
-        label = f'{self.stage} / {self.state}   v={speed:.2f}  w={turn:+.2f}'
+        state = self.handoff_status() if self.handoff and self.state == IDLE else self.state
+        label = f'{self.stage} / {state}   v={speed:.2f}  w={turn:+.2f}'
         cv2.putText(rgb, label, (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 220, 255), 2)
         if self.debug_pub.get_subscription_count() > 0:
             debug = self.bridge.cv2_to_compressed_imgmsg(rgb)
@@ -498,7 +570,7 @@ class FollowRccar(Node):
         elif (time.monotonic() - self.frame_time > SIGHTING_TIMEOUT_S
               or time.monotonic() - self.scan_time > SENSOR_TIMEOUT_S
               or self.clearance is None):
-            self._finish('영상 또는 전방 scan 확인 필요. 확인 후 start를 다시 보내세요.')
+            self._finish('영상 또는 전방 scan 확인 필요.')
         elif self.state == SEARCH:
             self._search_step()
         else:
@@ -509,7 +581,7 @@ class FollowRccar(Node):
             return
         if self.closing:
             speed = turn = 0.0
-        if self.stage != 'follow':
+        if self.stage not in ('follow', 'handoff'):
             speed = 0.0
         if not math.isfinite(speed) or not math.isfinite(turn):
             speed = turn = 0.0
@@ -523,6 +595,13 @@ class FollowRccar(Node):
 
     def _finish(self, reason):
         """로봇을 멈추고 대기 상태로 돌아간다."""
+        if self.handoff:
+            self.handoff_stopped = True
+            if not self.closing:
+                reason += ' 다시 시도할 때는 handoff 노드를 재실행하세요.'
+            if self.state == IDLE:
+                self.get_logger().warn(reason)
+                return
         self.state = IDLE
         self.stop_count = 10
         self._drive(0.0, 0.0)
@@ -589,7 +668,7 @@ class FollowRccar(Node):
             self._drive(0.0, turn)
             return
         if self.searched_angle > SEARCH_ANGLE_RAD:
-            self._finish(f'{self.target_class}를 찾지 못했습니다. 다시 하려면 "start"를 보내세요.')
+            self._finish(f'{self.target_class}를 찾지 못했습니다.')
             return
         self.searched_angle += self.search_turn_speed * CONTROL_PERIOD_S
         self._drive(0.0, self.search_direction * self.search_turn_speed)
@@ -773,7 +852,7 @@ def main():
             while time.monotonic() < end:
                 executor.spin_once(timeout_sec=0.02)
         executor.shutdown()
-        if rclpy.ok() and node.cmd_pub is not None:
+        if rclpy.ok() and node.cmd_pub is not None and (not node.handoff or node.stop_count > 0):
             node._drive(0.0, 0.0)
         node.destroy_node()
         if node.show:

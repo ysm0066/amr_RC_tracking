@@ -27,6 +27,7 @@ setup(
             'depth_checker = rokey_pjt.depth_checker:main',
             'depth_checker_click = rokey_pjt.depth_checker_click:main',
             'nav_to_pose = rokey_pjt.nav_to_pose:main',
+            'webcam_to_pose = rokey_pjt.webcam_to_pose:main',
             'nav_through_poses = rokey_pjt.nav_through_poses:main',
             'follow_waypoints = rokey_pjt.follow_waypoints:main',
             'sim_depth_checker = rokey_pjt.sim_depth_checker:main',

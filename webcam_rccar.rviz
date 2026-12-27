@@ -1,0 +1,42 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Fixed Frame: map
+    Background Color: 42; 47; 54
+    Frame Rate: 20
+  Displays:
+    - Class: rviz_default_plugins/Map
+      Name: Camera calibration map
+      Enabled: true
+      Draw Behind: true
+      Alpha: 1
+      Topic:
+        Value: webcam_map
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        Depth: 1
+    - Class: rviz_default_plugins/MarkerArray
+      Name: RCcar
+      Enabled: true
+      Topic:
+        Value: webcam_markers
+        Durability Policy: Volatile
+        Reliability Policy: Reliable
+        Depth: 1
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Angle: -1.57079637
+      Scale: 145
+      X: 1.4
+      Y: -1.0
+      Target Frame: <Fixed Frame>
+Window Geometry:
+  Width: 940
+  Height: 680

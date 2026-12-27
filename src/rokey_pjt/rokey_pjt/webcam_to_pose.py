@@ -1,0 +1,459 @@
+"""웹캠이 고정한 RC카를 바라보며 일정 거리 앞까지 한 번만 주행한다."""
+
+import math
+import select
+import sys
+import time
+
+from action_msgs.msg import GoalStatus
+from geometry_msgs.msg import PoseStamped
+from nav2_simple_commander.robot_navigator import TaskResult
+from nav_msgs.msg import OccupancyGrid
+import rclpy
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.signals import SignalHandlerOptions
+from rclpy.time import Time
+from std_msgs.msg import String
+from std_srvs.srv import Trigger
+from tf2_ros import Buffer, TransformException, TransformListener
+from turtlebot4_navigation.turtlebot4_navigator import TurtleBot4Navigator
+from visualization_msgs.msg import Marker, MarkerArray
+
+
+# 차 위치는 최초 측정값이다. 이동한 차를 추적하지 않는다.
+MIN_STANDOFF = 0.30
+GOAL_CLEARANCE = 0.25
+DISTANCE_TOLERANCE = 0.03
+
+
+def minimum_distance(standoff):
+    """짧은 접근은 목표 안쪽 3 cm까지 허용하고 기존 55 cm 제한을 상한으로 둔다."""
+    return min(0.55, standoff - DISTANCE_TOLERANCE)
+
+
+def final_advance(grid, xy, yaw, target, standoff):
+    """차를 향하고 전방이 빈 경우에만 남은 거리만큼 직진한다."""
+    remaining = math.dist(xy, target) - standoff
+    if remaining <= DISTANCE_TOLERANCE + 1e-9:
+        return 0.0
+    if remaining > 0.25 + 1e-9:
+        raise RuntimeError('남은 거리가 25 cm를 초과하여 추가 전진하지 않습니다.')
+    remaining = min(remaining, 0.25)
+    bearing = math.atan2(target[1] - xy[1], target[0] - xy[0])
+    if not math.isfinite(yaw) or math.cos(bearing - yaw) < math.cos(math.radians(15)):
+        raise RuntimeError('RC카 방향과 15° 넘게 어긋나 추가 전진하지 않습니다.')
+    steps = math.ceil(remaining / (grid.info.resolution / 2))
+    for i in range(steps + 1):
+        d = remaining * i / steps
+        point = (xy[0] + d * math.cos(yaw), xy[1] + d * math.sin(yaw))
+        if not free(grid, point, GOAL_CLEARANCE):
+            raise RuntimeError('직진 구간의 지도 여유 공간이 부족합니다.')
+    return remaining
+
+
+def car_position(msg):
+    """문자열 마커가 아닌 빨간 구의 좌표만 읽는다."""
+    for marker in msg.markers:
+        if marker.ns == 'webcam' and marker.id == 1:
+            p = marker.pose.position
+            if (marker.action == Marker.ADD and marker.type == Marker.SPHERE
+                    and marker.header.frame_id == 'map' and math.isfinite(p.x)
+                    and math.isfinite(p.y)):
+                return (p.x, p.y)
+    return None
+
+
+def same_map(grid, preview):
+    """보정 지도와 Nav2 지도의 원점, 해상도, 점유 셀을 대조한다."""
+    a, b = grid.info, preview.info
+    return (grid.header.frame_id == preview.header.frame_id == 'map'
+            and (a.width, a.height, a.origin) == (b.width, b.height, b.origin)
+            and math.isclose(a.resolution, b.resolution, rel_tol=1e-6) and a.resolution > 0
+            and a.origin.orientation.w == 1.0
+            and len(grid.data) == a.width * a.height and grid.data == preview.data)
+
+
+def free(grid, xy, radius=0.0):
+    # turtlebot_map2의 원점 회전은 0이다. 미확인 셀과 지도 밖도 제외한다.
+    info = grid.info
+    col = math.floor((xy[0] - info.origin.position.x) / info.resolution)
+    row = math.floor((xy[1] - info.origin.position.y) / info.resolution)
+    n = math.ceil(radius / info.resolution)
+    for j in range(row - n, row + n + 1):
+        for i in range(col - n, col + n + 1):
+            if (not 0 <= i < info.width or not 0 <= j < info.height
+                    or grid.data[j * info.width + i] != 0):
+                return False
+    return True
+
+
+def approach_points(grid, robot, car, standoff):
+    """로봇 쪽부터 차 주변을 탐색한다. 벽 너머의 목표는 제외한다."""
+    bearing = math.atan2(robot[1] - car[1], robot[0] - car[0])
+    count = math.ceil(standoff / (grid.info.resolution / 2))
+    for offset in range(0, 181, 15):
+        for angle in ([offset] if offset in (0, 180) else [offset, -offset]):
+            theta = bearing + math.radians(angle)
+            dx, dy = standoff * math.cos(theta), standoff * math.sin(theta)
+            goal = (car[0] + dx, car[1] + dy)
+            if not free(grid, goal, GOAL_CLEARANCE):
+                continue
+            if all(free(grid, (car[0] + dx*i/count, car[1] + dy*i/count))
+                   for i in range(count + 1)):
+                yield goal, math.degrees(math.atan2(-dy, -dx))
+
+
+def valid_path(path, grid, car, goal, standoff):
+    """계획 경로가 차를 가로지르거나 목표에서 멀리 끝나면 거부한다."""
+    if not path or not path.poses or path.header.frame_id != 'map':
+        return False
+    limit = minimum_distance(standoff)
+    previous = None
+    for pose in path.poses:
+        p = pose.pose.position
+        point = (p.x, p.y)
+        if not all(map(math.isfinite, point)) or not free(grid, point):
+            return False
+        if previous is not None:
+            x, y = previous
+            dx, dy = p.x - x, p.y - y
+            length_sq = dx*dx + dy*dy
+            if length_sq:
+                t = ((car[0]-x)*dx + (car[1]-y)*dy) / length_sq
+                t = max(0.0, min(1.0, t))
+                if math.dist((x + t*dx, y + t*dy), car) < limit:
+                    return False
+        if math.dist(point, car) < limit:
+            return False
+        previous = point
+    return math.dist(previous, goal) <= min(0.10, standoff - limit)
+
+
+class WebcamNavigator(TurtleBot4Navigator):
+    def __init__(self):
+        super().__init__()
+        self.standoff = float(self.declare_parameter('standoff', MIN_STANDOFF).value)
+        self.target = self.latest = None
+        self.last_seen = -math.inf
+        self.grid = self.preview = None
+        self.tf_buffer = Buffer()
+        self.tf_error = ''
+        self.robot_yaw = math.nan
+        self.adjusting = False
+        self.auto_follow = self.declare_parameter('auto_follow', False).value
+        self.follow_status = ''
+        self.follow_ready_time = -math.inf
+        self.stop_requested = False
+        if self.auto_follow:
+            self.create_subscription(String, 'follow_status', self.follow_status_callback, 1)
+            self.create_subscription(String, 'follow_event', self.follow_event_callback, 10)
+            self.stop_pub = self.create_publisher(String, 'follow_event', 1)
+            self.takeover = self.create_client(Trigger, 'follow_takeover')
+        self.listener = TransformListener(self.tf_buffer, self)
+        qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.create_subscription(OccupancyGrid, 'map', self.map_callback, qos)
+        self.create_subscription(OccupancyGrid, 'webcam_map', self.preview_callback, qos)
+        self.create_subscription(MarkerArray, 'webcam_markers', self.marker_callback, 1)
+
+    def map_callback(self, msg):
+        self.grid = msg
+
+    def preview_callback(self, msg):
+        self.preview = msg
+
+    def marker_callback(self, msg):
+        self.latest = car_position(msg)
+        self.last_seen = time.monotonic()
+
+    def follow_status_callback(self, msg):
+        self.follow_status = msg.data
+        if msg.data in ('ready', 'detected'):
+            self.follow_ready_time = time.monotonic()
+        elif msg.data == 'stopped':
+            self.stop_requested = True
+
+    def follow_event_callback(self, msg):
+        if msg.data.strip().lower() == 'stop':
+            self.stop_requested = True
+
+    def check_stop(self):
+        if self.stop_requested:
+            raise RuntimeError('추종 중지 요청으로 작업을 종료합니다.')
+
+    def wait_for_follower(self):
+        if not self.auto_follow:
+            return
+        since = time.monotonic()
+        self.wait_for(lambda: self.follow_status in ('ready', 'detected')
+                      and self.follow_ready_time >= since and self.takeover.service_is_ready(),
+                      'follow_rccar_v3의 stage:=handoff, 카메라, 라이다 상태를 확인하세요.', 8)
+        self.check_stop()
+
+    def detected(self):
+        return (self.auto_follow and self.follow_status == 'detected'
+                and time.monotonic() - self.follow_ready_time < 0.4)
+
+    def start_follow(self):
+        # 서비스가 실제로 시작을 승인했는지 확인한다. 응답이 유실되면 정지 요청한다.
+        self.check_stop()
+        if self.is_docked is not False or not self.takeover.service_is_ready():
+            raise RuntimeError('추종 노드 또는 언도킹 상태 확인 실패')
+        confirmed = False
+        try:
+            future = self.takeover.call_async(Trigger.Request())
+            self.wait_for(future.done, '추종 전환 응답 시간 초과', 2)
+            self.check_stop()
+            reply = future.result()
+            if not reply.success:
+                raise RuntimeError(reply.message)
+            confirmed = True
+            self.info(f'{reply.message} · 이후 정지는 follow_event stop 또는 추종 창에서 Q')
+        finally:
+            if not confirmed:
+                self.stop_pub.publish(String(data='stop'))
+
+    def monitor_motion(self):
+        """현재 접근 또는 마지막 직진 액션이 종료된 뒤에만 속도 제어권을 넘긴다."""
+        started = time.monotonic()
+        while not self.isTaskComplete():
+            if not self.auto_follow:
+                continue
+            self.check_stop()
+            if self.follow_status == 'active' or time.monotonic() - self.follow_ready_time > 2.0:
+                raise RuntimeError('추종 대기 상태를 확인할 수 없어 주행을 취소합니다.')
+            if time.monotonic() - started > 600:
+                raise RuntimeError('접근 주행 시간 초과')
+            if not self.detected():
+                continue
+            self.info('OAK-D RC카 연속 감지 · 현재 Nav2 액션 취소 요청')
+            self.goal_handle.cancel_goal_async()
+            # 취소 요청 접수만으로는 컨트롤러가 정지한 것이 아니다.
+            self.wait_for(self.result_future.done, 'Nav2 종료 미확인 · 추종 전환 금지', 5)
+            self.status = self.result_future.result().status
+            if self.status not in (GoalStatus.STATUS_CANCELED, GoalStatus.STATUS_SUCCEEDED):
+                raise RuntimeError('Nav2 비정상 종료 · 추종 전환 금지')
+            self.info('Nav2 액션 종료 확인')
+            self.start_follow()
+            return True
+        self.check_stop()
+        if self.getResult() != TaskResult.SUCCEEDED:
+            raise RuntimeError('접근 주행이 중단되었습니다.')
+        if self.detected():
+            self.start_follow()
+            return True
+        return False
+
+    def robot_position(self):
+        try:
+            tf = self.tf_buffer.lookup_transform('map', 'base_link', Time())
+        except TransformException as error:
+            self.tf_error = str(error)
+            return None
+        age = (self.get_clock().now() - Time.from_msg(tf.header.stamp)).nanoseconds / 1e9
+        p = tf.transform.translation
+        max_age = 0.3 if self.adjusting else 1.5
+        if abs(age) > max_age:
+            self.tf_error = f'현재 시각과 TF 시각 차이 {age:.2f}초 (허용 ±{max_age}초)'
+            return None
+        if not math.isfinite(p.x) or not math.isfinite(p.y):
+            self.tf_error = '위치 좌표가 유효하지 않습니다.'
+            return None
+        q = tf.transform.rotation
+        self.robot_yaw = math.atan2(2 * (q.w*q.z + q.x*q.y), 1 - 2 * (q.y*q.y + q.z*q.z))
+        return (p.x, p.y)
+
+    def wait_for_position(self, timeout=5):
+        # Nav2 준비 대기 중 밀린 TF 콜백을 처리한다. 주행 중에는 기다리지 않는다.
+        end = time.monotonic() + timeout
+        while (xy := self.robot_position()) is None:
+            if time.monotonic() >= end:
+                raise RuntimeError(f'map → base_link TF 확인 실패 · {self.tf_error}')
+            rclpy.spin_once(self, timeout_sec=0.1)
+        return xy
+
+    def wait_for(self, condition, message, timeout=12):
+        end = time.monotonic() + timeout
+        while not condition():
+            self.check_stop()
+            if time.monotonic() >= end:
+                raise RuntimeError(message)
+            rclpy.spin_once(self, timeout_sec=0.1)
+
+    def check_target(self):
+        # 입력 대기 중 쌓인 예전 값 대신 새로 도착한 마커를 확인한다.
+        now = time.monotonic()
+        self.wait_for(lambda: self.last_seen >= now, '웹캠 마커 수신 실패', 4)
+        if self.latest != self.target or not same_map(self.grid, self.preview):
+            raise RuntimeError('RC카 위치 또는 지도가 변경되었습니다. 다시 시작하세요.')
+
+    def confirm(self, key, message):
+        # 터미널 입력을 기다리는 중에도 TF와 도킹 상태를 계속 갱신한다.
+        print(f'{message} · {key.upper()} + Enter (그 외 종료) > ', end='', flush=True)
+        while not select.select([sys.stdin], [], [], 0)[0]:
+            rclpy.spin_once(self, timeout_sec=0.05)
+            self.check_stop()
+        return sys.stdin.readline().strip().lower() == key
+
+    def plan(self):
+        robot = self.wait_for_position()
+        if self.is_docked is not False:
+            raise RuntimeError('언도킹 상태가 확인되지 않아 경로를 계산하지 않습니다.')
+        if math.dist(robot, self.target) <= self.standoff:
+            raise RuntimeError('이미 설정 거리 안쪽이므로 이동하지 않습니다.')
+        for point, yaw in approach_points(self.grid, robot, self.target, self.standoff):
+            goal = self.getPoseStamped(list(point), yaw)
+            # use_start=False이면 Nav2가 현재 TF 위치를 경로 시작점으로 사용한다.
+            path = self.getPath(PoseStamped(), goal, use_start=False)
+            if valid_path(path, self.grid, self.target, point, self.standoff):
+                self.info(f'접근 목표 ({point[0]:.3f}, {point[1]:.3f}) m · 방향 {yaw:.1f}°')
+                return goal
+        raise RuntimeError('설정 거리에서 유효한 접근 경로가 없습니다.')
+
+    def isTaskComplete(self):
+        # startToPose 내부 주기마다 위치를 확인한다. 별도 cmd_vel은 발행하지 않는다.
+        if super().isTaskComplete():
+            return True
+        xy = self.robot_position()
+        if xy is None:
+            raise RuntimeError(f'map → base_link TF 오류로 주행 취소 · {self.tf_error}')
+        if math.dist(xy, self.target) < minimum_distance(self.standoff):
+            raise RuntimeError('RC카 고정 좌표에 너무 가까워져 주행 취소')
+        if self.adjusting and (self.latest != self.target or self.is_docked is not False
+                               or time.monotonic() - self.last_seen > 4):
+            raise RuntimeError('보정 중 웹캠 또는 도킹 상태 이상으로 주행 취소')
+        return False
+
+    def finish_approach(self):
+        # 기존 Nav2의 도착 허용 오차로 일찍 멈춘 경우에만 한 번 보정한다.
+        self.adjusting = True
+        try:
+            self.wait_for_follower()
+            self.check_target()
+            xy = self.wait_for_position(timeout=1)
+            if self.detected():
+                self.start_follow()
+                return True
+            distance = math.dist(xy, self.target)
+            self.info(f'Nav2 정지 후 RC카 고정 좌표까지 {distance:.2f} m')
+            advance = final_advance(self.grid, xy, self.robot_yaw, self.target, self.standoff)
+            if not advance:
+                return
+            if self.is_docked is not False or not self.drive_on_heading_client.server_is_ready():
+                raise RuntimeError('언도킹 상태 또는 drive_on_heading 서버를 확인하세요.')
+            self.info(f'남은 거리 {advance:.3f} m 저속 보정')
+            if not self.driveOnHeading(dist=advance, speed=0.04, time_allowance=10):
+                raise RuntimeError('직진 보정 요청이 거절되었습니다.')
+            if self.monitor_motion():
+                return True
+            self.check_target()
+        finally:
+            self.adjusting = False
+
+    def run(self):
+        if not MIN_STANDOFF <= self.standoff <= 2.0:
+            raise RuntimeError(f'standoff는 {MIN_STANDOFF:.2f}~2.0 m 사이로 설정하세요.')
+        self.info('웹캠 LOCKED 좌표, 보정 지도, Localization 지도, 도킹 상태 확인 중')
+        self.wait_for(lambda: self.latest is not None and self.preview is not None
+                      and self.grid is not None and self.is_docked is not None,
+                      '웹캠 LOCKED, map, webcam_map, dock_status 및 네임스페이스를 확인하세요.')
+        self.target = self.latest
+        self.check_target()
+        if not free(self.grid, self.target):
+            raise RuntimeError('RC카 위치가 지도 밖이거나 점유/미확인 영역입니다.')
+        self.info(f'RC카 고정 좌표 {self.target} · 접근 거리 {self.standoff:.2f} m')
+        if self.standoff < 0.60:
+            self.get_logger().warn('접근 거리는 base_link와 RC카 고정 좌표 사이입니다. 차체 간격을 확인하세요.')
+
+        # RViz에서 지정한 실제 초기 위치를 사용한다. 원점으로 덮어쓰지 않는다.
+        self.wait_for(lambda: self.initial_pose_received, 'RViz 2D Pose Estimate를 확인하세요.', 60)
+        self.wait_for_position()
+        self.wait_for(lambda: self.nav_to_pose_client.server_is_ready()
+                      and self.compute_path_to_pose_client.server_is_ready(),
+                      'Nav2의 navigate_to_pose 및 compute_path_to_pose를 확인하세요.')
+        self.waitUntilNav2Active()
+        # 준비 대기 전의 도킹 상태를 그대로 사용하지 않는다.
+        self.is_docked = None
+        self.wait_for(lambda: self.is_docked is not None, 'dock_status 재수신 실패', 5)
+        self.wait_for_position()
+        if self.is_docked:
+            if not self.confirm('u', '도크 앞 공간 확인 후 언도킹'):
+                return
+            self.check_target()
+            self.wait_for_position()
+            if self.is_docked:
+                if not self.undock_action_client.wait_for_server(timeout_sec=3):
+                    raise RuntimeError('언도킹 서버가 없습니다.')
+                self.undock()
+                if getattr(self, 'undock_status', None) != GoalStatus.STATUS_SUCCEEDED:
+                    raise RuntimeError('언도킹 실패')
+                self.wait_for(lambda: self.is_docked is False, '언도킹 상태 확인 실패')
+        self.check_target()
+        self.wait_for_follower()
+        goal = self.plan()
+        prompt = 'RViz에서 위치·경로 확인 후 주행'
+        if self.auto_follow:
+            prompt += ' · OAK-D 감지 시 자동 추종'
+        if self.standoff < 0.60:
+            prompt += ' (도착 후 필요시 최대 25 cm 저속 직진 포함)'
+        if not self.confirm('g', prompt):
+            return
+        self.check_target()
+        p = goal.pose.position
+        point = (p.x, p.y)
+        goal.header.stamp = self.get_clock().now().to_msg()
+        path = self.getPath(PoseStamped(), goal, use_start=False)
+        self.wait_for_follower()
+        self.check_target()
+        xy = self.wait_for_position()
+        if (self.is_docked is not False or math.dist(xy, self.target) <= self.standoff
+                or not valid_path(path, self.grid, self.target, point, self.standoff)):
+            raise RuntimeError('출발 직전 로봇 위치 또는 경로 재검사 실패')
+        self.check_stop()
+        if self.detected():
+            self.info('출발 전 이미 RC카 감지 · 접근 목표를 보내지 않고 전환')
+            self.start_follow()
+            return
+        # 경로 계산 결과와 주행 결과를 구분한다.
+        self.status = self.goal_handle = self.result_future = None
+        goal.header.stamp = self.get_clock().now().to_msg()
+        if self.auto_follow:
+            if not self.goToPose(goal):
+                raise RuntimeError('Nav2 접근 목표 거절')
+            if self.monitor_motion():
+                return
+        else:
+            self.startToPose(goal)
+            if self.getResult() != TaskResult.SUCCEEDED:
+                raise RuntimeError('Nav2 목표에 도착하지 못했습니다.')
+        if self.standoff < 0.60 and self.finish_approach():
+            return
+        distance = math.dist(self.wait_for_position(), self.target)
+        if self.standoff < 0.60 and abs(distance - self.standoff) > DISTANCE_TOLERANCE + 1e-9:
+            raise RuntimeError(f'정지 거리 {distance:.2f} m · 목표 {self.standoff:.2f} m 범위 밖입니다.')
+        self.info(f'도착 · 고정된 RC카 좌표까지 추정 거리 {distance:.2f} m')
+
+
+def main():
+    # 로봇별 TF 토픽을 사용하고 Ctrl+C 시 액션 취소 후 종료한다.
+    rclpy.init(args=sys.argv + ['--ros-args', '-r', '/tf:=tf', '-r', '/tf_static:=tf_static'],
+               signal_handler_options=SignalHandlerOptions.NO)
+    navigator = WebcamNavigator()
+    try:
+        navigator.run()
+    except (KeyboardInterrupt, EOFError, RuntimeError) as error:
+        navigator.get_logger().warn(str(error) or '사용자 중단')
+        return 1
+    finally:
+        try:
+            if navigator.result_future is not None and not navigator.result_future.done():
+                navigator.cancelTask()
+            if navigator.undock_result_future is not None and not navigator.undock_result_future.done():
+                future = navigator.undock_goal_handle.cancel_goal_async()
+                rclpy.spin_until_future_complete(navigator, future, timeout_sec=2)
+        finally:
+            navigator.destroy_node()
+            rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

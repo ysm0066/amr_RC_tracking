@@ -133,7 +133,39 @@ ros2 param set "$ROBOT_NS/follow_rccar_v3" standoff 1.2
 | 시작 명령이 무시됨 | `detect`에서는 이동 명령을 무시합니다. 다른 단계에서는 도킹 상태, 영상, 전방 scan 수신을 확인한 뒤 다시 시작합니다. |
 | 회전만 하고 전진하지 않음 | `stage`가 `follow`인지, 목표가 유지 거리 밖에 있는지, 전방 여유 공간과 깊이값이 유효한지 확인합니다. TF 변환이 불가능해도 전진이 제한됩니다. |
 
-## 6. 저장소 안내
+## 6. 웹캠 좌표로 접근하다가 OAK-D 추종으로 전환
+
+각 터미널에서 2절의 환경을 적용합니다. `turtlebot_map2.yaml`로 기존 Localization, RViz, Navigation을 실행하고 RViz에서 초기 위치를 확인합니다. 다른 추종 노드나 수동 속도 제어기는 동시에 실행하지 않습니다.
+
+고정 웹캠 터미널에서 `yolo26s_default_best.pt`와 저장된 보정값으로 RC카 위치를 고정합니다. 화면에 `LOCKED`가 표시되는지 확인합니다.
+
+```bash
+python3 webcam_rccar_marker.py --ros-args -r __ns:="$ROBOT_NS"
+```
+
+OAK-D 터미널에서 RGB와 깊이 영상의 정렬을 확인한 후 다음 명령으로 감지를 시작합니다. 이 단계에서는 속도 명령을 보내지 않습니다. `follow_event start`는 사용하지 않습니다.
+
+```bash
+python3 etc/follow_rccar_v3.py --ros-args -r __ns:="$ROBOT_NS" \
+  -p stage:=handoff -p aligned:=true
+```
+
+주행 터미널에서 다음 명령을 실행합니다. 도킹 상태라면 주변을 확인하고 U와 Enter로 언도킹합니다. G와 Enter로 접근 및 자동 전환을 승인합니다.
+
+```bash
+ros2 run rokey_pjt webcam_to_pose --ros-args -r __ns:="$ROBOT_NS" -p auto_follow:=true
+```
+
+- OAK-D가 3회 연속 RC카를 감지하고 깊이와 TF가 유효하면 현재 접근 또는 직진 보정 액션을 취소합니다. 액션 종료 후 추종 노드가 감지를 재확인하고 추종을 시작합니다. G 입력 시 이미 감지가 확인되면 바로 추종합니다.
+- 끝까지 감지하지 못하면 고정 좌표에서 0.30 m 떨어진 지점을 목표로 접근하고 종료합니다. 이는 로봇 중심 기준이며 실제 차체 간격은 더 작습니다. 전환 후에는 추종 노드의 유지 거리 0.80 m를 적용하며 후진하지 않습니다.
+- 전환 도중 감지가 사라지면 정지합니다. 추종 시작 후 놓친 경우에는 기존 회전 탐색을 사용합니다. 이전 Nav2 목표를 자동으로 재개하지 않습니다.
+- 추종 전환 후에는 주행 터미널이 종료됩니다. OAK-D 창에서 Q를 누르거나 아래 명령으로 정지합니다. 정지 후 다시 시작하려면 OAK-D와 주행 노드를 재실행합니다.
+
+```bash
+ros2 topic pub --once --keep-alive 3 "$ROBOT_NS/follow_event" std_msgs/msg/String "{data: stop}"
+```
+
+## 7. 저장소 안내
 
 | 경로 | 용도 |
 | --- | --- |
