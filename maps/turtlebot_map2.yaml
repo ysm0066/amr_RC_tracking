@@ -1,7 +1,11 @@
+# 지도 파일의 밝기를 각 칸의 점유 상태로 바꾼다. image 경로는 이 YAML의 위치를 기준으로 읽는다.
 image: turtlebot_map2.pgm
 mode: trinary
+# 단위는 m/셀이다. 여기서는 한 칸이 5 cm이며 열 칸이 0.5 m다.
 resolution: 0.050
+# 지도 왼쪽 아래 모서리의 위치 x, y(m)와 회전 yaw(rad)다. 로봇의 초기 자세와 별개다.
 origin: [-0.288, -4.897, 0]
+# negate가 0이면 어두운 칸일수록 점유 확률이 높다. 두 임계값 사이의 칸은 미확인으로 남는다.
 negate: 0
 occupied_thresh: 0.65
 free_thresh: 0.196

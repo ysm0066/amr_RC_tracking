@@ -27,6 +27,7 @@ MAP_CORNERS_M = [
 ]
 
 
+# 지도 YAML은 해상도와 원점을, PGM은 각 칸의 밝기를 제공한다. 두 파일을 한 쌍으로 읽는다.
 def read_map(path):
     info = yaml.safe_load(path.read_text())
     image = cv2.imread(str(path.parent / info['image']), cv2.IMREAD_GRAYSCALE)
@@ -35,6 +36,8 @@ def read_map(path):
     return info, image
 
 
+# 예를 들어 해상도가 0.05 m이면 오른쪽 10칸은 회전 적용 전 +0.5 m다.
+# 픽셀의 중심을 쓰므로 반 칸을 보정하고, pose @ grid로 격자 변환 뒤 지도 원점과 회전을 적용한다.
 def pixel_to_map(info, height):
     # PGM 왼쪽 위 픽셀 중심을 (0, 0)으로 사용한다. ROS 원점은 왼쪽 아래 모서리다.
     x, y, yaw = info['origin']
@@ -47,6 +50,7 @@ def pixel_to_map(info, height):
     return pose @ grid
 
 
+# 평면 변환 결과 (a, b, w)에서 실제 두 좌표는 (a/w, b/w)다. w가 0에 가까우면 오차가 크게 증폭된다.
 def project(matrix, points):
     xy = np.asarray(points, dtype=float)
     uvw = xy @ matrix[:, :2].T + matrix[:, 2]
@@ -55,6 +59,7 @@ def project(matrix, points):
     return uvw[..., :2] / uvw[..., 2:]
 
 
+# 같은 바닥점을 두 화면에서 같은 순서로 짝짓는다. 한 쌍이 두 식을 주므로 자유도 8인 변환에 최소 네 쌍이 필요하다.
 def fit_points(camera_points, map_points):
     if len(camera_points) != len(map_points) or len(camera_points) < 4:
         raise ValueError('기준점 쌍을 4개 이상 완성하세요.')
@@ -72,6 +77,8 @@ def fit_points(camera_points, map_points):
     return matrix, errors
 
 
+# 이 아래는 보정 도구의 화면과 입력 처리다. 통합 주행에서는 저장된 결과와 위의 변환 함수만 사용한다.
+# 실행 순서 · main → mouse_callback에서 대응점 선택 → apply로 변환 계산 → save로 보정값 저장
 class Calibration:
     def __init__(self, window, camera, frame, path, device, manual=False):
         self.window = window
@@ -177,6 +184,7 @@ class Calibration:
                 label = CORNER_NAMES[i] if self.fixed else str(i+1)
                 view.create_text(x, y, text=label, font=('Sans', 8, 'bold'))
 
+    # 클릭 순서가 곧 대응점의 순서다. 한쪽만 순서를 바꾸면 엉뚱한 두 지점이 짝지어진다.
     def mouse_callback(self, event, side):
         if self.fixed and side:
             return
@@ -198,6 +206,7 @@ class Calibration:
             (self.map_points if side else self.camera_points).append(point)
             self.edit()
 
+    # 새 점으로 보정 결과를 검사한다. 기준점이 잘 맞아도 그 사이의 다른 위치에서 오차가 날 수 있다.
     def check_point(self, point):
         self.probe = None
         try:
@@ -243,6 +252,7 @@ class Calibration:
             self.map_points.clear()
         self.edit()
 
+    # 수동 대응점 또는 미리 정한 모서리 정보를 사용해 웹캠에서 지도까지의 변환을 계산한다.
     def apply(self):
         try:
             if self.fixed:
@@ -266,6 +276,7 @@ class Calibration:
                         f'   ·   최대 {cm.max():.1f} cm ({cm.argmax()+1}번)')
         self.result.set('웹캠에서 기준점으로 쓰지 않은 바닥 위치를 클릭해 빨간 점을 확인하세요.')
 
+    # 다음 주행에서 다시 클릭하지 않아도 되도록 대응점, 카메라 설정과 변환 행렬을 함께 저장한다.
     def save(self):
         if self.matrix is None:
             self.result.set('먼저 A, B, C, D를 클릭하세요.' if self.fixed else '먼저 호모그래피를 적용하세요.')

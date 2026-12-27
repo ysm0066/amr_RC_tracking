@@ -1,3 +1,4 @@
+# 통합 추종에서는 Costmap과 approaches를 사용한다. 아래 RoutePlanner는 이전 V3.2에서 직접 경로를 따라가던 방식이다.
 """V3.2 · Nav2에 우회 경로만 요청한다. 이 모듈은 이동 액션이나 속도를 보내지 않는다."""
 import math
 import time
@@ -17,6 +18,8 @@ CAR_SHIFT_M = 0.35
 LOOKAHEAD_M = 0.35
 
 
+# ROS의 1차원 비용 목록을 행과 열로 복원한다. 이동 여유를 둔 free와 시야 검사에 쓰는 visible의 용도가 다르다.
+# 처리 순서 · V3.3의 costmap_callback이 Costmap 생성 → NavGoals.update가 approaches에서 후보 선택
 class Costmap:
     """Nav2의 map 기준 전역 비용지도. 미확인 영역과 벽은 통과 금지."""
 
@@ -39,6 +42,7 @@ class Costmap:
         self.free = (dist[1:-1, 1:-1] * self.res >= 0.22) & (data < 99)
         self.visible = known
 
+    # 지도 원점을 뺀 뒤 한 칸 크기(m)로 나눈다. 좌표는 x, y 순서지만 배열은 행(y), 열(x) 순서다.
     def clear(self, points, sight=False):
         points = np.asarray(points)
         if not np.isfinite(points).all():
@@ -49,11 +53,13 @@ class Costmap:
             return False
         return bool((self.visible if sight else self.free)[row, col].all())
 
+    # 선분의 양 끝만 보면 중간 벽을 놓칠 수 있어 격자 반 칸 이하 간격으로 나눠 검사한다.
     def segment(self, a, b, sight=False):
         count = max(2, 1 + math.ceil(math.dist(a, b) / (self.res / 2)))
         return self.clear(np.linspace(a, b, count), sight)
 
 
+# 차에서 로봇 쪽으로 반경만큼 떨어진 점부터 찾는다. 후보 위치로 향하는 각도에 π를 더해야 그 자리에서 차를 본다.
 def approaches(grid, robot, car, radius):
     # 직선 방향의 정지점이 벽이면 차 주변에서 좌우로 각도를 바꿔 고른다.
     theta = math.atan2(robot[1] - car[1], robot[0] - car[0])
@@ -66,6 +72,7 @@ def approaches(grid, robot, car, radius):
             yield goal, yaw + math.pi
 
 
+# 여기부터는 V3.2의 경로 검사와 중간점 제어다. 현재 통합 실행의 실제 목표 전송은 V3.3 NavGoals.update에 있다.
 def checked_points(path, grid, robot, car, goal, radius):
     """경로점 사이도 검사한다. NavFn이 목표 대신 반환한 먼 대체 지점은 거부한다."""
     if path.header.frame_id != 'map' or not path.poses:
@@ -104,6 +111,7 @@ def waypoint(grid, route, robot, car, radius):
     return point
 
 
+# ComputePathToPose는 경로를 요청한다. V3.3에서 쓰는 NavigateToPose는 목표까지의 주행도 맡긴다.
 class RoutePlanner:
     def __init__(self, node):
         self.node = node

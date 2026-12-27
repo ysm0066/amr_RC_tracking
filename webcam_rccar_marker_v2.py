@@ -25,6 +25,8 @@ HITS = 5
 MAX_SPREAD_M = 0.05
 
 
+# 카메라를 옮기거나 영상 크기를 바꾸면 같은 픽셀도 다른 바닥 위치를 뜻한다.
+# 아래 검사는 파일끼리의 일치 여부를 확인한다. 실제 카메라가 움직였는지는 현장에서 확인한다.
 def load_calibration():
     data = yaml.safe_load(CALIBRATION.read_text())
     info, image = read_map(DEFAULT_MAP)
@@ -48,6 +50,7 @@ def load_calibration():
     return data, image, matrix, hull
 
 
+# RViz에서 보정 지도를 확인할 수 있게 PGM의 위아래 방향과 점유값을 ROS 격자 규칙에 맞춘다.
 def preview_map(info, image):
     # 내비게이션의 map 토픽과 분리된 확인 전용 지도
     msg = OccupancyGrid()
@@ -69,7 +72,9 @@ def preview_map(info, image):
     return msg
 
 
+# 실행 순서 · main → __init__에서 타이머 등록 → camera_callback에서 검출 → marker_callback에서 발행
 class WebcamRccarMarker(Node):
+    # 한 번만 준비할 모델과 보정값을 보관한다. 이후 ROS가 등록된 타이머마다 콜백을 호출한다.
     def __init__(self, model, camera, calibration):
         super().__init__('webcam_rccar_marker')
         data, image, self.matrix, self.hull = calibration
@@ -93,6 +98,8 @@ class WebcamRccarMarker(Node):
         self.create_timer(0.25, self.marker_callback)
         self.get_logger().info(f'{WEIGHTS.name} · 표시 전용 · 사각형 안에 RC카를 놓으세요. R 재측정 / Q 종료')
 
+    # 수업의 day2/2_4_e_yolo_publisher_wc.py와 비교해 보자. 여기서 필요한 출력은 차의 지도 좌표다.
+    # YOLO 상자 양 모서리의 평균으로 중심 픽셀을 구하고, 보정 범위 안에 있을 때만 m로 변환한다.
     def detect(self, frame):
         # 바운딩 박스 정중앙을 기준으로 보정 영역을 검사하고 지도 좌표로 변환한다.
         result = self.model.predict(frame, classes=[self.class_id], imgsz=640,
@@ -111,6 +118,7 @@ class WebcamRccarMarker(Node):
                 candidates.append(project(self.matrix, center))
         return candidates
 
+    # 후보가 없거나 여러 대면 어느 차인지 결정할 수 없어 연속 기록을 지운다.
     def update_position(self, candidates):
         # 한 대가 연속으로 확인될 때만 최초 위치를 고정한다.
         if self.locked is not None:
@@ -120,12 +128,14 @@ class WebcamRccarMarker(Node):
             return
         self.samples.append(candidates[0])
         if len(self.samples) == HITS:
+            # axis=0으로 x와 y 각각의 중앙값을 구한다. 다섯 점 중 가장 먼 점도 허용 반경 안에 있어야 한다.
             median = np.median(self.samples, axis=0)
             if np.max(np.linalg.norm(np.array(self.samples) - median, axis=1)) <= MAX_SPREAD_M:
                 self.locked = median
                 self.get_logger().info(f'RCcar 위치 고정 · map X {median[0]:.3f} Y {median[1]:.3f} m')
                 self.marker_callback()
 
+    # 실행 흐름은 영상 읽기 → 검출 → 안정성 확인 → 표시다. 좌표가 고정되면 새 추론을 건너뛴다.
     def camera_callback(self):
         ok, frame = self.camera.read()
         if not ok or frame.shape[1::-1] != self.size:
@@ -153,6 +163,7 @@ class WebcamRccarMarker(Node):
         if key in (27, ord('q'), ord('Q')) or cv2.getWindowProperty(TITLE, cv2.WND_PROP_VISIBLE) < 1:
             self.done = True
 
+    # 이 콜백이 반복되어도 같은 고정점일 수 있다. 이동하는 차를 따라가는 역할은 로봇의 OAK-D가 맡는다.
     def marker_callback(self):
         # 늦게 열린 RViz에도 현재 상태를 전달하고 노드가 꺼지면 마커가 만료된다.
         stamp = self.get_clock().now().to_msg()
@@ -184,6 +195,7 @@ class WebcamRccarMarker(Node):
         self.marker_pub.publish(MarkerArray(markers=markers))
 
 
+# 이 파일만 실행하면 마커를 발행한다. 통합 실행에서는 그 마커를 받은 접근 노드가 자동 출동할 수 있다.
 def main():
     calibration = load_calibration()
     data = calibration[0]

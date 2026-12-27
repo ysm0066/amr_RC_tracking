@@ -1,0 +1,82 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+  - Class: nav2_rviz_plugins/Navigation 2
+    Name: Navigation 2
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Background Color: 43; 53; 62
+    Fixed Frame: map
+    Frame Rate: 25
+  Displays:
+    - Class: rviz_default_plugins/Map
+      Name: turtlebot_map2
+      Enabled: true
+      Alpha: 1
+      Draw Behind: true
+      Topic:
+        Value: /robot3/map
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+      Update Topic:
+        Value: /robot3/map_updates
+    - Class: rviz_default_plugins/RobotModel
+      Name: TurtleBot4
+      Enabled: true
+      Description Topic:
+        Value: /robot3/robot_description
+        Durability Policy: Transient Local
+    - Class: rviz_default_plugins/LaserScan
+      Name: Gazebo LiDAR
+      Enabled: true
+      Topic:
+        Value: /robot3/scan
+        Reliability Policy: Best Effort
+      Color Transformer: FlatColor
+      Color: 238; 77; 12
+      Style: Points
+      Size (Pixels): 3
+    - Class: rviz_default_plugins/Path
+      Name: Nav2 global plan
+      Enabled: true
+      Color: 30; 142; 223
+      Line Style: Billboards
+      Line Width: 0.032
+      Topic:
+        Value: /robot3/plan
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/Path
+      Name: DWB local plan
+      Enabled: true
+      Color: 43; 202; 102
+      Line Style: Billboards
+      Line Width: 0.025
+      Topic:
+        Value: /robot3/local_plan
+    - Class: nav2_rviz_plugins/ParticleCloud
+      Name: AMCL particles
+      Enabled: true
+      Topic:
+        Value: /robot3/particle_cloud
+        Reliability Policy: Best Effort
+      Color: 140; 48; 169
+      Arrow Length: 0.09
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/SetInitialPose
+      Topic:
+        Value: /robot3/initialpose
+    - Class: nav2_rviz_plugins/GoalTool
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Target Frame: map
+      Scale: 49
+      Angle: -1.570796327
+      X: 2.62
+      Y: 3.05
+Window Geometry:
+  Width: 1320
+  Height: 750

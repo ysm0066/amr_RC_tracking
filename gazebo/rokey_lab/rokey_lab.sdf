@@ -1,0 +1,616 @@
+<?xml version='1.0' encoding='utf-8'?>
+<sdf version="1.9">
+  <world name="rokey_lab">
+    <physics type="ignored" name="step">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1</real_time_factor>
+    </physics>
+    <plugin name="gz::sim::systems::Physics" filename="gz-sim-physics-system" />
+    <plugin name="gz::sim::systems::UserCommands" filename="gz-sim-user-commands-system" />
+    <plugin name="gz::sim::systems::SceneBroadcaster" filename="gz-sim-scene-broadcaster-system" />
+    <plugin name="gz::sim::systems::Contact" filename="gz-sim-contact-system" />
+    <plugin name="gz::sim::systems::Sensors" filename="gz-sim-sensors-system">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin name="gz::sim::systems::Imu" filename="gz-sim-imu-system" />
+    <scene>
+      <ambient>.72 .72 .74 1</ambient>
+      <background>.77 .82 .86 1</background>
+      <shadows>true</shadows>
+    </scene>
+    <light type="directional" name="daylight">
+      <pose>2 2 10 0 0 0</pose>
+      <cast_shadows>true</cast_shadows>
+      <diffuse>.86 .85 .82 1</diffuse>
+      <specular>.15 .15 .15 1</specular>
+      <direction>.32 -.41 -1</direction>
+    </light>
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="fixed">
+        <collision name="flat_floor">
+          <pose>2.400000 3.000000 -0.050000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>9.600000 19.200000 0.100000</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="tile_and_tape">
+          <geometry>
+            <mesh>
+              <uri>assets/tile_and_tape.obj</uri>
+            </mesh>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="map_walls">
+      <static>true</static>
+      <link name="fixed">
+        <collision name="west_window_0">
+          <pose>-0.243000 -2.362500 0.150000 0.000000 0.000000 1.568519</pose>
+          <geometry>
+            <box>
+              <size>2.639007 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="west_window_1">
+          <pose>-0.231500 0.652500 0.150000 0.000000 0.000000 1.565789</pose>
+          <geometry>
+            <box>
+              <size>3.399043 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="west_window_2">
+          <pose>-0.212000 4.185000 0.150000 0.000000 0.000000 1.564802</pose>
+          <geometry>
+            <box>
+              <size>3.674066 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="south_recess_0">
+          <pose>0.237000 -3.680000 0.150000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>0.970000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="south_recess_1">
+          <pose>0.720000 -3.974000 0.150000 0.000000 0.000000 -1.570796</pose>
+          <geometry>
+            <box>
+              <size>0.592000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="south_recess_2">
+          <pose>1.725000 -4.268000 0.150000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>2.014000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="south_recess_3">
+          <pose>3.590000 -4.311500 0.150000 0.000000 0.000000 -0.050538</pose>
+          <geometry>
+            <box>
+              <size>1.726199 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="south_recess_4">
+          <pose>4.945000 -4.337500 0.150000 0.000000 0.000000 0.035339</pose>
+          <geometry>
+            <box>
+              <size>0.994618 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="east_glass_0">
+          <pose>5.429000 -2.815000 0.150000 0.000000 0.000000 1.578105</pose>
+          <geometry>
+            <box>
+              <size>3.014080 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="east_glass_1">
+          <pose>4.734000 -1.354000 0.150000 0.000000 0.000000 -3.077354</pose>
+          <geometry>
+            <box>
+              <size>1.374827 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="east_glass_2">
+          <pose>3.428000 -1.342500 0.150000 0.000000 0.000000 3.052600</pose>
+          <geometry>
+            <box>
+              <size>1.252942 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="instructor_side_0">
+          <pose>2.808000 -0.708500 0.150000 0.000000 0.000000 1.567339</pose>
+          <geometry>
+            <box>
+              <size>1.161007 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="instructor_side_1">
+          <pose>2.838000 0.190000 0.150000 0.000000 0.000000 1.483519</pose>
+          <geometry>
+            <box>
+              <size>0.646445 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="instructor_side_2">
+          <pose>2.893000 0.980000 0.150000 0.000000 0.000000 1.513413</pose>
+          <geometry>
+            <box>
+              <size>0.945550 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="instructor_side_3">
+          <pose>2.918500 2.300000 0.150000 0.000000 0.000000 1.572561</pose>
+          <geometry>
+            <box>
+              <size>1.704003 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="instructor_side_4">
+          <pose>2.955000 3.625000 0.150000 0.000000 0.000000 1.490966</pose>
+          <geometry>
+            <box>
+              <size>0.957035 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="instructor_side_5">
+          <pose>2.549000 4.100000 0.150000 0.000000 0.000000 3.141593</pose>
+          <geometry>
+            <box>
+              <size>0.892000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="short_finger_0">
+          <pose>2.403000 0.542500 0.150000 0.000000 0.000000 3.071513</pose>
+          <geometry>
+            <box>
+              <size>0.932279 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="pillar_A_0">
+          <pose>0.352500 -1.045000 0.150000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>1.189000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="pillar_A_1">
+          <pose>1.141000 -1.045000 0.150000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>0.396000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="pillar_A_2">
+          <pose>1.337000 -0.841500 0.150000 0.000000 0.000000 1.570796</pose>
+          <geometry>
+            <box>
+              <size>0.411000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="pillar_A_3">
+          <pose>1.141000 -0.638000 0.150000 0.000000 0.000000 3.141593</pose>
+          <geometry>
+            <box>
+              <size>0.396000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="pillar_A_4">
+          <pose>0.945000 -0.841500 0.150000 0.000000 0.000000 -1.570796</pose>
+          <geometry>
+            <box>
+              <size>0.411000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="yellow_divider_0">
+          <pose>2.730000 -3.536000 0.150000 0.000000 0.000000 1.570796</pose>
+          <geometry>
+            <box>
+              <size>1.468000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="yellow_divider_1">
+          <pose>2.930000 -2.804000 0.150000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>0.404000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="yellow_divider_2">
+          <pose>3.130000 -3.000500 0.150000 0.000000 0.000000 -1.570796</pose>
+          <geometry>
+            <box>
+              <size>0.397000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="yellow_pillar_photo_0">
+          <pose>2.930000 -3.197000 0.150000 0.000000 0.000000 3.141593</pose>
+          <geometry>
+            <box>
+              <size>0.404000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="crossing_0">
+          <pose>0.398500 2.350000 0.150000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>1.247000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="north_bay_0">
+          <pose>0.414500 6.020000 0.150000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>1.235000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="north_bay_1">
+          <pose>1.030000 5.833000 0.150000 0.000000 0.000000 -1.570796</pose>
+          <geometry>
+            <box>
+              <size>0.378000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="north_bay_2">
+          <pose>1.224500 5.646000 0.150000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>0.393000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="north_pillar_photo_0">
+          <pose>1.419000 5.843000 0.150000 0.000000 0.000000 1.570796</pose>
+          <geometry>
+            <box>
+              <size>0.398000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="north_pillar_photo_1">
+          <pose>1.224500 6.030000 0.150000 0.000000 0.000000 -3.090224</pose>
+          <geometry>
+            <box>
+              <size>0.393514 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="far_spine_0">
+          <pose>2.038000 8.725000 0.150000 0.000000 0.000000 -1.570796</pose>
+          <geometry>
+            <box>
+              <size>1.694000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="far_spine_1">
+          <pose>2.148000 7.880000 0.150000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>0.224000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="far_pillar_photo_0">
+          <pose>1.936000 7.880000 0.150000 0.000000 0.000000 3.141593</pose>
+          <geometry>
+            <box>
+              <size>0.208000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="far_pillar_photo_1">
+          <pose>1.834000 8.080000 0.150000 0.000000 0.000000 1.570796</pose>
+          <geometry>
+            <box>
+              <size>0.404000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="far_pillar_photo_2">
+          <pose>2.046000 8.280000 0.150000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>0.428000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="far_pillar_photo_3">
+          <pose>2.258000 8.080000 0.150000 0.000000 0.000000 -1.570796</pose>
+          <geometry>
+            <box>
+              <size>0.404000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="far_wall_0">
+          <pose>1.429000 9.581500 0.150000 0.000000 0.000000 -0.018881</pose>
+          <geometry>
+            <box>
+              <size>1.222217 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="far_wall_1">
+          <pose>3.009000 9.567000 0.150000 0.000000 0.000000 -0.003090</pose>
+          <geometry>
+            <box>
+              <size>1.946009 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="far_wall_2">
+          <pose>3.980000 9.151000 0.150000 0.000000 0.000000 -1.570796</pose>
+          <geometry>
+            <box>
+              <size>0.830000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="far_wall_3">
+          <pose>4.107500 8.738000 0.150000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>0.259000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="locker_wall_0">
+          <pose>1.145000 11.160000 0.150000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>1.214000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="window_return_photo_0">
+          <pose>-0.195500 7.425000 0.150000 0.000000 0.000000 1.566882</pose>
+          <geometry>
+            <box>
+              <size>2.814022 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="window_return_photo_1">
+          <pose>0.030000 8.830000 0.150000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>0.444000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="window_return_photo_2">
+          <pose>0.250000 9.211500 0.150000 0.000000 0.000000 1.570796</pose>
+          <geometry>
+            <box>
+              <size>0.767000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="window_return_photo_3">
+          <pose>0.535000 9.593000 0.150000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>0.574000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="desk_return_photo_0">
+          <pose>3.011500 5.265000 0.150000 0.000000 0.000000 1.554918</pose>
+          <geometry>
+            <box>
+              <size>2.334294 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="desk_return_photo_1">
+          <pose>3.505000 6.430000 0.150000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>0.954000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="desk_return_photo_2">
+          <pose>3.980000 7.584000 0.150000 0.000000 0.000000 1.570796</pose>
+          <geometry>
+            <box>
+              <size>2.312000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="desk_pillar_photo_0">
+          <pose>2.905000 6.430000 0.150000 0.000000 0.000000 3.141593</pose>
+          <geometry>
+            <box>
+              <size>0.254000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="desk_pillar_photo_1">
+          <pose>2.780000 6.320000 0.150000 0.000000 0.000000 -1.570796</pose>
+          <geometry>
+            <box>
+              <size>0.224000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <collision name="desk_pillar_photo_2">
+          <pose>2.905000 6.210000 0.150000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>0.254000 0.009000 0.300000</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="mdf_partitions">
+          <geometry>
+            <mesh>
+              <uri>assets/mdf_partitions.obj</uri>
+            </mesh>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="black_box_A">
+      <static>true</static>
+      <pose>1.090000 -1.436000 0.000000 0.000000 0.000000 0.380000</pose>
+      <link name="fixed">
+        <collision name="case">
+          <pose>0.000000 0.000000 0.030000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>0.125000 0.109000 0.054000</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="case_A">
+          <geometry>
+            <mesh>
+              <uri>assets/case_A.obj</uri>
+            </mesh>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="black_box_C">
+      <static>true</static>
+      <pose>0.994000 1.763000 0.000000 0.000000 0.000000 -0.140000</pose>
+      <link name="fixed">
+        <collision name="case">
+          <pose>0.000000 0.000000 0.030000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>0.125000 0.109000 0.054000</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="case_C">
+          <geometry>
+            <mesh>
+              <uri>assets/case_C.obj</uri>
+            </mesh>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="black_box_Y">
+      <static>true</static>
+      <pose>3.850000 -3.840000 0.000000 0.000000 0.000000 0.100000</pose>
+      <link name="fixed">
+        <collision name="case">
+          <pose>0.000000 0.000000 0.030000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>0.125000 0.109000 0.054000</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="case_Y">
+          <geometry>
+            <mesh>
+              <uri>assets/case_Y.obj</uri>
+            </mesh>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="tripods_and_routers">
+      <static>true</static>
+      <link name="fixed">
+        <visual name="instruments">
+          <geometry>
+            <mesh>
+              <uri>assets/instruments.obj</uri>
+            </mesh>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="white_tote">
+      <static>true</static>
+      <link name="fixed">
+        <collision name="bin">
+          <pose>0.136000 3.580000 0.117500 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>0.410000 0.570000 0.235000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="classroom_landmarks">
+      <static>true</static>
+      <link name="fixed">
+        <visual name="classroom">
+          <geometry>
+            <mesh>
+              <uri>assets/classroom.obj</uri>
+            </mesh>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="webcam_2">
+      <static>true</static>
+      <pose>-0.556223 -1.304961 0.782559 0.045199 0.455677 -0.143565</pose>
+      <link name="fixed">
+        <sensor name="webcam_2" type="camera">
+          <always_on>true</always_on>
+          <update_rate>12</update_rate>
+          <topic>/rokey/webcam/image</topic>
+          <camera>
+            <horizontal_fov>0.647024</horizontal_fov>
+            <image>
+              <width>640</width>
+              <height>480</height>
+              <format>R8G8B8</format>
+            </image>
+            <clip>
+              <near>0.035</near>
+              <far>20</far>
+            </clip>
+          </camera>
+        </sensor>
+      </link>
+    </model>
+  </world>
+</sdf>

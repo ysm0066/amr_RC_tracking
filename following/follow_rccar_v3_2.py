@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# V3.5를 읽을 때는 decode_depth와 sensor_error가 핵심이다. V3.3에서 이 두 함수만 가져온다.
 """V3.2 · OAK-D 추종 + Nav2 우회 경로. V3.1의 탐색·언도킹·정지 동작을 공유한다.
 
 Localization과 Nav2를 먼저 준비한다. 다른 주행 목표나 추종 노드와 동시에 실행하지 않는다.
@@ -25,6 +26,7 @@ import follow_rccar_v3_1 as base
 from nav2_route_v3_2 import RoutePlanner
 
 
+# 압축 바이트에서 PNG를 복원한다. 8비트로 읽으면 1000 mm 같은 값이 손실되므로 16비트 단일 채널인지 확인한다.
 def decode_depth(msg):
     # OAK-D의 compressedDepth PNG에는 12바이트 전송 헤더가 붙을 수 있다.
     encoding, _, codec = msg.format.partition(';')
@@ -42,6 +44,7 @@ def decode_depth(msg):
     return depth
 
 
+# 동기화와 좌표계 검사는 앞선 영상 처리 단계에서 한다. 여기서는 처리 영상과 개별 입력의 지연을 구별한다.
 def sensor_error(now, frame, rgb, depth, scan, clearance):
     # 실패 원인을 분리한다. 벽이 가까울 때는 유효한 거리값이 있으므로 여기에 해당하지 않는다.
     if now - scan > base.SENSOR_TIMEOUT_S:
@@ -57,6 +60,7 @@ def sensor_error(now, frame, rgb, depth, scan, clearance):
     return ''
 
 
+# 아래 NavFollower는 V3.2 단독 실행용이다. V3.3은 이 클래스 대신 V3.1의 FollowRccarTf를 직접 상속한다.
 class NavFollower(base.FollowRccarTf):
     def __init__(self):
         super().__init__()
@@ -157,6 +161,7 @@ class NavFollower(base.FollowRccarTf):
                 return
         super()._control()
 
+    # 이전 방식은 경로 위의 중간점을 따라가는 제어를 직접 계산한다. V3.3의 NavigateToPose 방식과 비교할 부분이다.
     def _follow_step(self):
         # turn 실습은 V3.1처럼 전진 없이 방향만 맞춘다.
         if self.planner is None:

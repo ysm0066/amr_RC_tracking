@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RC카 V2 · Gazebo 인식 시험</title>
+<style>
+*{box-sizing:border-box}
+body{background:#eff3f6;color:#163044;margin:0;font:15px/1.6 system-ui,sans-serif;word-break:keep-all}
+main{max-width:1120px;margin:auto;padding:28px 20px}
+header{display:flex;align-items:center;justify-content:space-between;gap:10px}
+h1,h2,h3{letter-spacing:-.045em;margin:0;line-height:1.3}
+h1{font-size:32px;margin:6px 0 18px} h2{font-size:21px} h3{font-size:16px}
+p{color:#52677b;margin:.6em 0}
+small{font-weight:680;color:#496373;letter-spacing:.025em}
+section{background:white;padding:22px;margin-bottom:18px;border-radius:18px;border:1px solid #d7e2e9}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.split{display:grid;grid-template-columns:1.5fr 1fr;gap:22px;align-items:center}
+img{display:block;width:100%;border-radius:10px}
+button,select{font:inherit;cursor:pointer;border:1px solid #bfd2db;border-radius:8px;padding:6px 12px;background:white;color:inherit}
+button:hover,button.active{background:#104e5e;color:white;border-color:#104e5e}
+input{accent-color:#06786e;min-width:60px;flex:1}
+strong{font-size:20px;letter-spacing:-.02em;color:#00695d}
+.sheet{overflow:auto;margin-top:16px}
+table{width:100%;border-collapse:separate;border-spacing:3px;white-space:nowrap;text-align:center;font-variant-numeric:tabular-nums}
+td,th{font-size:13px;font-weight:500;padding:5px 6px}
+th{color:#516d7e}
+td:first-child{font-weight:700}
+#heat td.data{cursor:pointer;min-width:31px;font-size:12px;padding:7px 2px;background:#edf1f6;color:#54677b;border-radius:4px}
+#heat td.ok{background:#157769;color:white}
+#heat td.focus{outline:2px solid #ee9733;outline-offset:-1px}
+#heat td.data:hover{background:#b7551d;color:white}
+.note{padding:12px 16px;border-radius:8px;background:#edf6f5;color:#0a554f;margin-top:12px}
+#summary{margin:18px 0 10px;background:#f1f6f8;border-radius:10px;padding:12px 16px}
+#scenes td{background:#f1f6f8}#scenes tr.on td{background:#d6f3eb;font-weight:bold}
+@media(max-width:740px){.split{grid-template-columns:1fr}main{padding:16px 10px}section{padding:15px}h1{font-size:26px}header{flex-wrap:wrap}button,select{font-size:14px}}
+</style>
+<main>
+<small>ROKEY　 /　 GAZEBO HARMONIC　 /　 YOLO26</small>
+<h1>경찰 RC카 V2와 검은 더미 인식 시험</h1>
+<section class="split">
+<div><img id="portrait" alt="Gazebo에서 촬영한 차량 확대 화면"><div class="row" style="margin-top:12px"><button id="prev" aria-label="이전 방향">−15°</button><input aria-label="차량 방향" id="rotation" type="range" min="0" max="23" value="3"><button id="next" aria-label="다음 방향">+15°</button><strong id="deg"></strong></div></div>
+<div><h2>학습 사진에 맞춘 쿠페</h2>
+<p>긴 보닛, 뒤로 이어지는 낮은 지붕, 어두운 유리와 경광등을 곡면으로 만들었습니다. 휠과 그릴, 도어 패턴을 추가하고 이전 충돌 상자의 크기를 유지했습니다.</p>
+<p>슬라이더로 V2를 15°씩 돌려 보세요. 확대 화면은 외형을 비교하기 위한 별도 카메라입니다.</p>
+<div class="row"><button onclick="turn(0)">앞</button><button onclick="turn(6)">옆</button><button onclick="turn(12)">뒤</button><button onclick="turn(3)">45°</button></div>
+<details style="margin-top:15px"><summary>기존 차량 45° 보기</summary><img id="original" alt="기존 모델 45도"></details>
+</div></section>
+<section><header><h2>거리와 방향에 따른 검출</h2><div class="row"><select aria-label="대상" id="kind"><option value="car">RC카</option><option value="box">더미</option></select><select aria-label="카메라" id="cam"><option value="oak">AMR 규격 · 320×240</option><option value="web">웹캠 · 640×480</option></select></div></header>
+<p>카메라 정면에 대상 하나를 놓았습니다. 거리마다 24방향을 한 번씩 촬영했습니다. 아래 숫자는 신뢰도를 100점으로 환산한 값이고, 초록색은 반올림 전 0.60 이상입니다.</p>
+<div id="summary"></div>
+<div class="row"><button id="v0">기존</button><button id="v1">V2</button><span id="key"></span></div>
+<div class="sheet"><table id="heat"></table></div>
+<div class="note" id="detail"></div>
+<p>칸을 누르면 정확한 점수와 이전 버전을 함께 볼 수 있습니다. RC카는 0°에서 앞면, 180°에서 뒷면이 보입니다. 더미는 같은 기준축을 썼습니다. 거리는 카메라에서 물체 중심까지의 수평 거리입니다.</p>
+<p>고정 카메라 시험은 대상의 예상 투영 상자와 검출 상자가 0.40 이상 겹치는 경우(IoU)만 집계했습니다. 진단 하한인 0.01 미만이거나 일치하는 상자가 없으면 0입니다. 웹캠의 지도 보정 영역 밖도 포함한 인식 시험입니다.</p>
+</section>
+<section><header><h2>A구역 · 두 물체를 함께 놓은 시험</h2><select id="scene" aria-label="장면"><option value="dark">V2 차량 + V2 더미</option><option value="new">V2 차량 + 기존 더미</option><option value="old">기존 차량 + 기존 더미</option></select></header>
+<p>가상 TurtleBot4가 언도킹한 뒤 고정된 위치에서 촬영했습니다. RC카와 더미를 함께 AMR 쪽으로 옮겨 거리 영향을 확인했습니다. 각 행은 RC카를 24방향으로 돌린 결과이며 더미 방향은 고정했습니다.</p>
+<div class="split"><div><div class="sheet"><table id="scenes"></table></div>
+<p>같은 프레임에서 두 대상의 신뢰도가 모두 0.60 이상이면 동시 검출로 집계했습니다. A구역에서는 지도 보정 영역과 깊이 유효성 검사를 적용하기 전의 클래스별 검출을 셉니다.</p></div>
+<div><img id="amr" alt="AMR 카메라 원본"><div class="row" style="margin-top:10px"><select id="dist" aria-label="배치"><option value="0">처음</option><option value="20">20cm 접근</option><option value="40" selected>40cm 접근</option><option value="60">60cm 접근</option></select><input type="range" min="0" max="23" id="yaw" aria-label="장면 회전각" value="3"></div><p id="pairinfo"></p></div></div>
+<p>여기의 각도는 Gazebo 지도 기준 yaw로, 위 표의 카메라 상대각과 다릅니다. 위치 변경은 원인을 구분하기 위한 정지 장면 비교입니다. 연속 추종 성공률이나 실기 성능은 별도 확인이 필요합니다.</p>
+</section>
+<section>
+<h2>왜 실물 영상에선 보였던 더미를 놓쳤을까?</h2>
+<p>12월 23일 실물 실험의 저장 화면에는 더미 두 개가 각각 0.67로 잡혔습니다. 당시 모델과 현재 모델을 별도 실물 사진으로 비교했습니다. <span id="real"></span> 같은 사진을 다시 평가한 결과이므로 실제 주행 성공률로 해석할 수 없습니다.</p>
+<p>Gazebo에서 RC카를 치우고 기존 더미를 AMR 정면에 뒀습니다. 더미를 30°씩 돌려 같은 12방향을 두 위치에서 비교했습니다. 아래 사진은 두 시험의 같은 방향입니다.</p>
+<div class="split" style="grid-template-columns:1fr 1fr">
+<div><img id="far" alt="원래 깊이의 기존 더미"><p>AMR 정면에 배치</p><strong id="farScore"></strong></div>
+<div><img id="near" alt="가까이 옮긴 기존 더미"><p>26.5cm 가까이 배치</p><strong id="nearScore"></strong></div>
+</div>
+<p>가까워지면서 물체의 픽셀 크기와 주변 배경이 함께 달라졌습니다. 다른 시험에서는 같은 위치에서 표면 밝기만 바꿔도 검출이 늘었습니다. 거리, 배경, 재질의 영향을 각각 분리하려면 추가 검증이 필요합니다.</p>
+<div class="note">최초 배치에서는 웹캠으로 더미 위치를 먼저 고정할 수 있습니다. AMR 쪽으로 40cm 옮긴 장면은 웹캠의 지도 보정 영역을 벗어나므로 최초 배치용 좌표로 쓸 수 없습니다.</div>
+</section>
+<small>웹캠　YOLO26s · 입력 640　 /　 AMR　YOLO26n V3 · 입력 704　 /　 기준 0.60</small>
+</main>
+<script>
+const find=id=>document.getElementById(id),D=RESULTS;
+let version=1,sel=[2,3];
+function turn(i){i=(i+24)%24;find('rotation').value=i;find('portrait').src=D.cars[i];find('deg').textContent=(i*15)+'°'}
+find('original').src=D.old;find('rotation').oninput=e=>turn(+e.target.value);find('prev').onclick=()=>turn(+find('rotation').value-1);find('next').onclick=()=>turn(+find('rotation').value+1);
+function redraw(){
+ const c=find('cam').value,car=find('kind').value==='car',models=car?['old','new']:['dummy','dummy_finish'];
+ const rows=models.map(k=>Object.entries(D.scores[k+'_'+c]).sort((a,b)=>+a[0]-b[0])),cnt=a=>a.filter(x=>x>=.6).length;
+ const n=rows.map(rr=>cnt(rr.flatMap(r=>r[1])));
+ find('summary').innerHTML='검출 조건 수　 <strong>'+n[0]+' → '+n[1]+'</strong> / 192　　'+(car?'차체 외형 변경':'상자 표면 밝기 변경');
+ find('key').textContent=car?'0° 정면 · 90° 측면 · 180° 후면':'검은 상자 · 뚜껑과 측면의 밝기 비교';
+ for(let v of [0,1])find('v'+v).className=version===v?'active':'';
+ let html='<tr><th>거리</th><th>검출</th>'+Array.from({length:24},(_,j)=>'<th>'+15*j+'°</th>').join('')+'</tr>';
+ rows[version].forEach(([d,a],i)=>{html+='<tr><td>'+d+'m</td><td>'+cnt(a)+'/24</td>'+a.map((v,j)=>'<td onclick="pick('+i+','+j+')" class="data '+(v>=.6?'ok ':'')+(sel[0]===i&&sel[1]===j?'focus':'')+'">'+Math.round(v*100)+'</td>').join('')+'</tr>'});
+ find('heat').innerHTML=html;
+ let [i,j]=sel;find('detail').textContent=rows[0][i][0]+'m　'+15*j+'°　　'+rows.map((a,v)=>(v?'V2 ':'기존 ')+a[i][1][j].toFixed(3)).join('　  →　  ');
+}
+function pick(i,j){sel=[i,j];redraw();if(find('kind').value==='car')turn(j)}
+find('v0').onclick=()=>{version=0;redraw()};find('v1').onclick=()=>{version=1;redraw()};find('kind').onchange=find('cam').onchange=redraw;
+function paired(){
+ let m=find('scene').value,s=find('dist').value,i=+find('yaw').value;
+ let html='<tr><th>이동</th><th>웹캠<br>동시</th><th>AMR<br>RC카</th><th>AMR<br>더미</th><th>AMR<br>동시</th></tr>';
+ for(let x of [0,20,40,60]){let a=D.pair[m+'_'+x];let hits=(p,q)=>a.filter(r=>r[p]>=.6&&r[q]>=.6).length;
+ html+='<tr class="'+(x==s?'on':'')+'"><td>'+(x?x+'cm':'처음')+'</td><td>'+hits(0,1)+'</td><td>'+hits(2,2)+'</td><td>'+hits(3,3)+'</td><td>'+hits(2,3)+'</td></tr>'}
+ find('scenes').innerHTML=html;let r=D.pair[m+'_'+s][i];find('amr').src=r[4];find('pairinfo').textContent='AMR　'+i*15+'°　 RC카 '+r[2].toFixed(3)+'　 더미 '+r[3].toFixed(3)}
+find('yaw').oninput=find('dist').onchange=find('scene').onchange=paired;
+find('real').textContent='V2-1 A는 '+D.photos[0]+'/20장, V3는 '+D.photos[1]+'/20장에서 더미를 검출했습니다.';
+D.control.forEach(([image,count,confidence],i)=>{let k=i?'near':'far';find(k).src=image;find(k+'Score').textContent=count+'/12방향 · 사진 점수 '+confidence.toFixed(3)});
+turn(3);redraw();paired();
+</script></html>

@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.8)
+project(dummy_layer_v3_6)
+find_package(ament_cmake REQUIRED)
+set(deps nav2_costmap_2d pluginlib geometry_msgs tf2_geometry_msgs rclcpp)
+foreach(dep IN LISTS deps)
+  find_package(${dep} REQUIRED)
+endforeach()
+# Nav2가 실행 중 불러올 공유 라이브러리를 만들고 plugins.xml을 통해 클래스 정보를 공개한다.
+add_library(dummy_layer_v3_6 SHARED dummy_layer.cpp)
+ament_target_dependencies(dummy_layer_v3_6 ${deps})
+pluginlib_export_plugin_description_file(nav2_costmap_2d plugins.xml)
+install(TARGETS dummy_layer_v3_6 LIBRARY DESTINATION lib)
+ament_package()

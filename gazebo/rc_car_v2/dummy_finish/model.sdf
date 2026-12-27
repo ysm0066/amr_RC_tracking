@@ -1,0 +1,22 @@
+<sdf version="1.9"><model name="black_box_A">
+      <static>true</static>
+      <pose>0 0 0 0 0 0</pose>
+      <link name="fixed">
+        <collision name="case">
+          <pose>0.000000 0.000000 0.030000 0.000000 0.000000 0.000000</pose>
+          <geometry>
+            <box>
+              <size>0.125000 0.109000 0.054000</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="case_A">
+          <geometry>
+            <mesh>
+              <uri>case.obj</uri>
+            </mesh>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    </sdf>

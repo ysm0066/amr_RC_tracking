@@ -26,11 +26,13 @@ GOAL_CLEARANCE = 0.25
 DISTANCE_TOLERANCE = 0.03
 
 
+# 목표 반경과 경로가 차에 접근할 수 있는 최소 거리를 구별한다. 반경 0.30 m에서는 하한이 0.27 m다.
 def minimum_distance(standoff):
     """짧은 접근은 목표 안쪽 3 cm까지 허용하고 기존 55 cm 제한을 상한으로 둔다."""
     return min(0.55, standoff - DISTANCE_TOLERANCE)
 
 
+# 도착 판정 뒤에도 목표보다 멀 수 있다. 추가 직진을 허용할 거리, 방향, 지도 여유를 차례로 검사한다.
 def final_advance(grid, xy, yaw, target, standoff):
     """차를 향하고 전방이 빈 경우에만 남은 거리만큼 직진한다."""
     remaining = math.dist(xy, target) - standoff
@@ -51,6 +53,8 @@ def final_advance(grid, xy, yaw, target, standoff):
     return remaining
 
 
+# 마커의 여러 도형 중 RC카 위치를 나타내는 정보를 골라 평면 좌표로 읽는다.
+# 두 버전 모두 webcam의 id 1만 읽는다. V3.6의 fixed_dummy 마커는 접근 목표에서 제외된다.
 def car_position(msg):
     """문자열 마커가 아닌 빨간 구의 좌표만 읽는다."""
     for marker in msg.markers:
@@ -63,6 +67,7 @@ def car_position(msg):
     return None
 
 
+# 같은 좌표가 두 지도에서 같은 바닥 위치를 가리켜야 웹캠 좌표로 길을 찾을 수 있다.
 def same_map(grid, preview):
     """보정 지도와 Nav2 지도의 원점, 해상도, 점유 셀을 대조한다."""
     a, b = grid.info, preview.info
@@ -73,6 +78,7 @@ def same_map(grid, preview):
             and len(grid.data) == a.width * a.height and grid.data == preview.data)
 
 
+# 지도 좌표(m)를 셀 번호로 바꾼다. 여유 거리를 요청하면 주변까지 비어 있어야 후보로 쓸 수 있다.
 def free(grid, xy, radius=0.0):
     # turtlebot_map2의 원점 회전은 0이다. 미확인 셀과 지도 밖도 제외한다.
     info = grid.info
@@ -87,6 +93,8 @@ def free(grid, xy, radius=0.0):
     return True
 
 
+# 차를 중심으로 원을 그린다고 생각하자. 로봇 쪽부터 15도씩 좌우로 돌며 정지 후보를 찾는다.
+# yield는 후보 하나를 돌려준다. 호출자가 그 후보를 거부하면 다음 후보부터 계산을 이어 간다.
 def approach_points(grid, robot, car, standoff):
     """로봇 쪽부터 차 주변을 탐색한다. 벽 너머의 목표는 제외한다."""
     bearing = math.atan2(robot[1] - car[1], robot[0] - car[0])
@@ -103,6 +111,7 @@ def approach_points(grid, robot, car, standoff):
                 yield goal, math.degrees(math.atan2(-dy, -dx))
 
 
+# 경로의 두 끝점이 안전해도 그 사이 선분이 차를 가로지를 수 있다.
 def valid_path(path, grid, car, goal, standoff):
     """계획 경로가 차를 가로지르거나 목표에서 멀리 끝나면 거부한다."""
     if not path or not path.poses or path.header.frame_id != 'map':
@@ -118,6 +127,7 @@ def valid_path(path, grid, car, goal, standoff):
             x, y = previous
             dx, dy = p.x - x, p.y - y
             length_sq = dx*dx + dy*dy
+            # t는 차를 직선에 수직으로 투영한 점이 선분 시작점에서 얼마나 떨어졌는지 나타내는 비율이다. 0~1 범위로 제한하면 양 끝 바깥일 때 가까운 끝점이 선택된다.
             if length_sq:
                 t = ((car[0]-x)*dx + (car[1]-y)*dy) / length_sq
                 t = max(0.0, min(1.0, t))
@@ -129,6 +139,7 @@ def valid_path(path, grid, car, goal, standoff):
     return math.dist(previous, goal) <= min(0.10, standoff - limit)
 
 
+# 수업 day3/3_1_a_nav_to_pose.py처럼 TurtleBot4Navigator를 쓴다. 여기서는 목표를 웹캠 좌표로부터 생성한다.
 class WebcamNavigator(TurtleBot4Navigator):
     def __init__(self):
         super().__init__()
@@ -161,6 +172,7 @@ class WebcamNavigator(TurtleBot4Navigator):
     def preview_callback(self, msg):
         self.preview = msg
 
+    # 마커를 받을 때마다 최신 위치를 저장한다. 실제 출발 여부는 아래 run에서 별도로 판단한다.
     def marker_callback(self, msg):
         self.latest = car_position(msg)
         self.last_seen = time.monotonic()
@@ -180,6 +192,7 @@ class WebcamNavigator(TurtleBot4Navigator):
         if self.stop_requested:
             raise RuntimeError('추종 중지 요청으로 작업을 종료합니다.')
 
+    # 이전에 받은 상태 하나로 출발하지 않도록 이번 대기 시작 이후의 응답을 기다린다.
     def wait_for_follower(self):
         if not self.auto_follow:
             return
@@ -193,6 +206,7 @@ class WebcamNavigator(TurtleBot4Navigator):
         return (self.auto_follow and self.follow_status == 'detected'
                 and time.monotonic() - self.follow_ready_time < 0.4)
 
+    # follow_status는 관측 상태를 알리는 토픽이다. 실제 제어권을 넘길 때는 응답을 받는 Trigger 서비스를 쓴다.
     def start_follow(self):
         # 서비스가 실제로 시작을 승인했는지 확인한다. 응답이 유실되면 정지 요청한다.
         self.check_stop()
@@ -212,6 +226,7 @@ class WebcamNavigator(TurtleBot4Navigator):
             if not confirmed:
                 self.stop_pub.publish(String(data='stop'))
 
+    # 주행 액션은 실행 중 취소할 수 있다. 취소 요청 접수와 실제 종료 사이에 추종을 시작하면 두 목표가 겹친다.
     def monitor_motion(self):
         """현재 접근 또는 마지막 직진 액션이 종료된 뒤에만 속도 제어권을 넘긴다."""
         started = time.monotonic()
@@ -243,6 +258,7 @@ class WebcamNavigator(TurtleBot4Navigator):
             return True
         return False
 
+    # map에서 본 로봇 기준점의 위치와 방향을 얻는다. 웹캠 고정점도 map이므로 두 위치를 직접 비교할 수 있다.
     def robot_position(self):
         try:
             tf = self.tf_buffer.lookup_transform('map', 'base_link', Time())
@@ -279,6 +295,7 @@ class WebcamNavigator(TurtleBot4Navigator):
                 raise RuntimeError(message)
             rclpy.spin_once(self, timeout_sec=0.1)
 
+    # 웹캠의 고정점 메시지를 재검사한다. 실제 차가 그 자리에서 움직였는지 새로 촬영하는 과정은 아니다.
     def check_target(self):
         # 입력 대기 중 쌓인 예전 값 대신 새로 도착한 마커를 확인한다.
         now = time.monotonic()
@@ -294,6 +311,7 @@ class WebcamNavigator(TurtleBot4Navigator):
             self.check_stop()
         return sys.stdin.readline().strip().lower() == key
 
+    # 후보를 만들고 Nav2에 경로를 물어본 뒤 검사에 통과하는 첫 목표를 고른다. getPath 단계에서는 이동하지 않는다.
     def plan(self):
         robot = self.wait_for_position()
         if self.is_docked is not False:
@@ -323,6 +341,7 @@ class WebcamNavigator(TurtleBot4Navigator):
             raise RuntimeError('보정 중 웹캠 또는 도킹 상태 이상으로 주행 취소')
         return False
 
+    # 주행 종료 뒤 먼저 인계 가능성을 본다. 아직 보이지 않을 때만 직진 보정 여부를 검토한다.
     def finish_approach(self):
         # 기존 Nav2의 도착 허용 오차로 일찍 멈춘 경우에만 한 번 보정한다.
         self.adjusting = True
@@ -349,6 +368,7 @@ class WebcamNavigator(TurtleBot4Navigator):
         finally:
             self.adjusting = False
 
+    # V3.5의 super().run()이 들어오는 곳이다. 지도와 자세 확인 → 필요시 언도킹 → 계획 → 이동 → 인계 순서로 읽는다.
     def run(self):
         if not MIN_STANDOFF <= self.standoff <= 2.0:
             raise RuntimeError(f'standoff는 {MIN_STANDOFF:.2f}~2.0 m 사이로 설정하세요.')
@@ -388,6 +408,7 @@ class WebcamNavigator(TurtleBot4Navigator):
                     raise RuntimeError('언도킹 실패')
                 self.wait_for(lambda: self.is_docked is False, '언도킹 상태 확인 실패')
         self.check_target()
+        # 웹캠이 가리킨 지점까지 가기 전에 OAK-D 쪽도 인계 가능한 상태로 대기하고 있어야 한다.
         self.wait_for_follower()
         goal = self.plan()
         prompt = 'RViz에서 위치·경로 확인 후 주행'
@@ -400,6 +421,7 @@ class WebcamNavigator(TurtleBot4Navigator):
         self.check_target()
         p = goal.pose.position
         point = (p.x, p.y)
+        # 계획을 만든 뒤 로봇이나 주변 상황이 달라질 수 있어서 실제 전송 직전에 경로를 다시 받는다.
         goal.header.stamp = self.get_clock().now().to_msg()
         path = self.getPath(PoseStamped(), goal, use_start=False)
         self.wait_for_follower()
@@ -413,6 +435,7 @@ class WebcamNavigator(TurtleBot4Navigator):
             self.info('출발 전 이미 RC카 감지 · 접근 목표를 보내지 않고 전환')
             self.start_follow()
             return
+        # 자동 모드에서는 goToPose로 요청한 뒤 monitor_motion으로 감시한다. 출발 전에 이미 보이면 이 부분은 생략한다.
         # 경로 계산 결과와 주행 결과를 구분한다.
         self.status = self.goal_handle = self.result_future = None
         goal.header.stamp = self.get_clock().now().to_msg()
@@ -433,6 +456,7 @@ class WebcamNavigator(TurtleBot4Navigator):
         self.info(f'도착 · 고정된 RC카 좌표까지 추정 거리 {distance:.2f} m')
 
 
+# 이 진입점은 이 파일을 직접 실행할 때 쓴다. V3.5 launch가 사용하는 진입점은 자식 파일의 main이다.
 def main():
     # 로봇별 TF 토픽을 사용하고 Ctrl+C 시 액션 취소 후 종료한다.
     rclpy.init(args=sys.argv + ['--ros-args', '-r', '/tf:=tf', '-r', '/tf_static:=tf_static'],

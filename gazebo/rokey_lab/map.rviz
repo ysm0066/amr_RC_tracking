@@ -1,0 +1,51 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Background Color: 43; 53; 62
+    Fixed Frame: map
+    Frame Rate: 25
+  Displays:
+    - Class: rviz_default_plugins/Map
+      Name: turtlebot_map2
+      Enabled: true
+      Alpha: 1
+      Draw Behind: true
+      Topic:
+        Value: /robot3/map
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+      Update Topic:
+        Value: /robot3/map_updates
+    - Class: rviz_default_plugins/RobotModel
+      Name: TurtleBot4
+      Enabled: true
+      Description Topic:
+        Value: /robot3/robot_description
+        Durability Policy: Transient Local
+    - Class: rviz_default_plugins/LaserScan
+      Name: Gazebo LiDAR
+      Enabled: true
+      Topic:
+        Value: /robot3/scan
+        Reliability Policy: Best Effort
+      Color Transformer: FlatColor
+      Color: 238; 77; 12
+      Style: Points
+      Size (Pixels): 3
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Target Frame: map
+      Scale: 57
+      Angle: -1.570796327
+      X: 2.62
+      Y: 3.05
+Window Geometry:
+  Width: 1320
+  Height: 750

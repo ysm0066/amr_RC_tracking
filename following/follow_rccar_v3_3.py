@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# V3.4가 상속하는 Nav2 추종 구현이다. 위치 기억은 V3.1, 압축 영상 복원은 V3.2의 함수를 사용한다.
 """V3.3 · OAK-D 추종 + Nav2 우회 경로. V3.1의 탐색·언도킹·정지 동작을 공유한다.
 
 Localization과 Nav2를 먼저 준비한다. 다른 주행 목표나 추종 노드와 동시에 실행하지 않는다.
@@ -34,6 +35,8 @@ UPDATE_PERIOD = 0.5   # 초
 CAR_MOVEMENT = 0.20   # m
 
 
+# RC카는 움직이므로 한 목표의 도착을 기다리는 동안에도 새 위치와 정지 요청을 받아야 한다.
+# 수업의 단일 목표 전송을 확장해 목표 요청과 결과 확인을 서로 다른 제어 주기에 처리한다.
 class NavGoals:
     """goToPose와 같은 액션을 비동기로 보낸다. 갱신 직전의 목표도 종료까지 추적한다."""
 
@@ -51,6 +54,7 @@ class NavGoals:
         self.sent = -math.inf
         self.radius = None
 
+    # 전역 비용지도는 정지 후보를 고르는 데 쓴다. 후보까지 가는 경로와 속도는 Nav2가 계산한다.
     def costmap_callback(self, msg):
         try:
             self.grid = Costmap(msg)
@@ -66,6 +70,7 @@ class NavGoals:
     def busy(self):
         return self.pending is not None or bool(self.running)
 
+    # 목표를 더 이상 쓸 수 없을 때 호출한다. 수락 대기 중인 요청도 있어서 취소 완료까지 여러 주기가 걸릴 수 있다.
     def reset(self):
         # 수락 대기 중 stop이 와도 수락 직후 취소한다.
         self.last_car = None
@@ -82,6 +87,7 @@ class NavGoals:
                     self.node.get_logger().error(f'Nav2 취소 전송 실패 · {exc}', throttle_duration_sec=1.)
                 self.running[sent] = (handle, future, time.monotonic() + 1.)
 
+    # pending은 서버의 수락 대기, running은 수락 뒤 최종 결과 대기다. 이전 목표의 늦은 결과와 최신 목표를 구분한다.
     def poll(self):
         # 취소 요청 응답만으로는 부족하다. 실제 액션 결과가 와야 탐색할 수 있다.
         if self.pending is not None and self.pending.done():
@@ -109,6 +115,8 @@ class NavGoals:
             return 'Nav2 목표 수락 지연'
         return None
 
+    # 연속 전송을 줄이기 위해 시간과 이동량을 함께 본다. 같은 반경이면 0.5초가 지나도 차가 0.20 m 미만 움직인 동안 기다린다.
+    # approaches가 내놓은 첫 유효 지점을 사용한다. 후보가 없을 때는 기존 목표도 취소한다.
     def update(self, robot, car, radius):
         now = time.monotonic()
         if self.cancelling or self.pending is not None or now - self.sent < UPDATE_PERIOD:
@@ -135,6 +143,7 @@ class NavGoals:
         self.node.get_logger().info(f'Nav2 목표 ({goal[0]:.2f}, {goal[1]:.2f}) m')
 
 
+# 부모가 만든 동기화 필터에 압축 깊이 입력을 연결한다. depth_callback에서 signalMessage로 필터에 넘긴다.
 class NavFollower(base.FollowRccarTf):
     def __init__(self):
         super().__init__()
@@ -163,6 +172,7 @@ class NavFollower(base.FollowRccarTf):
         self.depth_time = time.monotonic() - self.age(msg.header)
         self.depth_sub.signalMessage(msg)
 
+    # 늦은 두 영상 중 더 오래된 쪽을 기준으로 판단한다. 두 메시지가 같은 광학 좌표계를 가리키는지도 검사한다.
     def _on_frame(self, rgb, depth):
         # 시간 동기화 외에 광학 프레임, 촬영 시각, 압축 형식도 검증한다.
         received = time.monotonic()
@@ -178,13 +188,15 @@ class NavFollower(base.FollowRccarTf):
             self.get_logger().warn(f'Depth 오류 · {error}', throttle_duration_sec=2.)
             return
         image.header = depth.header
-        # 부모의 _detect()가 CameraInfo와 크기를 확인하고 원본 시각으로 3D 역투영한다.
+        # V3.5는 V3.1의 _detect, V3.6은 _detect_v36에서 픽셀과 깊이를 3차원 점으로 바꾼다.
+        # 아래 시간은 관측의 유효 기간을 판단할 때 쓴다. TF 조회에는 RGB 메시지의 stamp를 쓴다.
         self.frame = (rgb, image, received - age)
 
     def _on_scan(self, msg):
         super()._on_scan(msg)
         self.scan_time -= self.age(msg.header)
 
+    # 지도에서 로봇의 x, y와 방향 yaw를 얻는다. 이를 로봇이 본 상대 거리·각도와 합쳐 차량의 map 위치를 계산한다.
     def map_pose(self):
         try:
             tf = self.tf_buffer.lookup_transform('map', 'base_link', Time())
@@ -221,6 +233,7 @@ class NavFollower(base.FollowRccarTf):
                 return
         super()._on_event(msg)
 
+    # 인식이 준비돼도 주행 서버가 없거나 이전 목표가 남아 있으면 접근 노드에 대기를 알린다.
     def handoff_status(self):
         status = super().handoff_status()
         if status in ('ready', 'detected') and (not self.navigation_ready() or self.planner.busy()):
@@ -265,6 +278,7 @@ class NavFollower(base.FollowRccarTf):
         if self.state == base.FOLLOW:
             self._drive(0., 0.)
 
+    # 이 함수의 세 갈래를 따라가자. 관측 불량이면 목표 취소, 너무 가까우면 방향만 정렬, 멀면 Nav2 목표 갱신이다.
     def _follow_step(self):
         # turn 실습은 V3.1처럼 전진 없이 방향만 맞춘다.
         if self.planner is None:
@@ -281,6 +295,7 @@ class NavFollower(base.FollowRccarTf):
             return
 
         self.search_direction = 1.0 if target.bearing >= 0 else -1.0
+        # 목표 0.80 m에 허용 폭 0.05 m를 더한다. 가까워진 차를 피해 자동 후진하는 제어는 없다.
         if target.distance <= self.standoff + base.DISTANCE_DEADBAND_M:
             self.route_state = 'HOLD'
             self.planner.reset()
@@ -297,6 +312,7 @@ class NavFollower(base.FollowRccarTf):
             return
         robot, yaw = pose
         # 원본 촬영 시각의 카메라 → odom → 현재 base_link 결과를 map 좌표로 바꾼다.
+        # 지도에서 차를 향한 각도는 로봇의 yaw에 로봇 기준 방위각을 더한 값이다.
         theta = yaw + target.bearing
         car = robot + target.distance * np.array([math.cos(theta), math.sin(theta)])
         if self.command != (0., 0.):

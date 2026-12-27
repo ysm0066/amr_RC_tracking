@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# V3.5에서 이 파일은 추종의 공통 기능을 제공한다. 아래 main과 실제 통합 실행의 진입점을 구분하자.
+# 영상은 _detect → _remember로, 제어는 V3.4의 _control → V3.3의 _follow_step으로 이어진다.
 """
 TurtleBot4 추종 V3.1 · 최초 탐색과 유실 후 재탐색의 회전 수를 설정한다.
 프로젝트 루트에서 실행한다. 가중치는 etc/yolo26n_v3_best.pt를 사용한다.
@@ -55,11 +57,11 @@ from tf2_ros import Buffer, TransformException
 from ultralytics import YOLO
 
 # 조정할 수 있는 값들. 이름 끝의 _M은 미터, _S는 초, _RAD는 라디안 단위다.
-CONTROL_PERIOD_S = 0.05     # 속도 명령 주기 (20 Hz)
+CONTROL_PERIOD_S = 0.05     # 제어 타이머의 목표 주기(20 Hz). Nav2의 속도 발행 주기는 별도 설정이다.
 DETECT_PERIOD_S = 0.05      # 새 영상이 왔는지 확인하는 주기
 
 DISTANCE_GAIN = 1.0         # 거리 오차 1 m당 전진 속도 (m/s)
-DISTANCE_DEADBAND_M = 0.05  # 거리 오차가 이보다 작으면 움직이지 않는다 (떨림 방지)
+DISTANCE_DEADBAND_M = 0.05  # 근접 시 전진을 멈추는 여유 거리다. 방향 정렬을 위한 회전은 가능하다.
 TURN_GAIN = 1.5             # 방향 오차 1 rad당 회전 속도 (rad/s)
 TURN_DEADBAND_RAD = 0.04    # 방향 오차가 이보다 작으면 회전하지 않는다 (약 2도)
 MAX_TURN_SPEED = 0.4        # 최대 회전 속도 (rad/s)
@@ -71,15 +73,15 @@ ROBOT_RADIUS_M = 0.2        # 이보다 가까운 라이다 점은 로봇 자신
 LIDAR_YAW_RAD = math.pi / 2  # 라이다는 로봇에 90도 돌아간 채 달려 있다
 LIDAR_X_M = -0.04           # 라이다는 로봇 중심보다 4 cm 뒤에 있다
 
-SIGHTING_TIMEOUT_S = 0.4    # 이 시간 동안 RCcar가 안 보이면 일단 멈춘다
-LOST_TIMEOUT_S = 1.5        # 이 시간 동안 안 보이면 놓친 것으로 보고 다시 찾는다
+SIGHTING_TIMEOUT_S = 0.4    # 관측 유효 시간이다. V3.4는 처리 영상 자체가 늦어지면 PAUSE로 전환한다.
+LOST_TIMEOUT_S = 1.5        # 유실 판정에는 이 시간과 아래 LOST_MIN_MISSES를 함께 적용한다.
 SENSOR_TIMEOUT_S = 1.0      # 이 시간 동안 데이터가 안 오면 센서가 끊긴 것으로 본다
 MIN_HITS = 3                # 오탐지 방지: 연속으로 이만큼 보여야 쫓아가기 시작
 SEARCH_TURN_SPEED = 0.25     # 찾을 때 회전 속도 (rad/s)
-SEARCH_TURNS = 2.0           # 차를 못 찾았을 때 한 번의 탐색에서 도는 최대 바퀴 수
+SEARCH_TURNS = 2.0           # 단독 실행 기본값이다. V3.5와 V3.6 launch는 탐색 한도를 3바퀴로 지정한다.
 
-MIN_DEPTH_M = 0.2           # 이보다 가까운 depth 값은 버린다
-MAX_DEPTH_M = 5.0           # 이보다 먼 depth 값은 버린다
+MIN_DEPTH_M = 0.2           # 이 값 이하의 depth 값은 버린다
+MAX_DEPTH_M = 5.0           # 이 값 이상의 depth 값은 버린다
 
 FIXED_FRAME = 'odom'        # RCcar 위치를 기억할 좌표계
 ROBOT_FRAME = 'base_link'   # 로봇 몸체 중심
@@ -99,6 +101,8 @@ Sighting = namedtuple('Sighting', 'time distance bearing hits')
 
 # ---------------------------------------------------------------- 계산 함수
 
+# 상자 가장자리의 바닥이 섞이지 않게 중앙을 쓴다. 예를 들어 790, 800, 4200 mm의 중앙값은 800 mm다.
+# 카메라 앞쪽으로 잰 깊이 Z를 m로 돌려준다. 유효한 표본이 없으면 거리를 알 수 없다는 뜻으로 None을 준다.
 def median_depth_m(depth, box):
     """
     박스 가운데 영역의 거리(m)를 중앙값으로 구한다. 유효한 값이 없으면 None.
@@ -122,6 +126,7 @@ def median_depth_m(depth, box):
     return float(np.median(values)) if values.size else None
 
 
+# 각도 오차로 회전, 거리 오차로 전진 속도를 구한다. V3.5 근접 정렬에서는 회전 성분만 사용한다.
 def follow_speed(distance, bearing, standoff, max_speed, front_clearance,
                  max_turn_speed=MAX_TURN_SPEED):
     """
@@ -148,6 +153,7 @@ def follow_speed(distance, bearing, standoff, max_speed, front_clearance,
     return speed, turn
 
 
+# 레이저 광선마다 거리와 각도를 로봇 기준으로 바꿔 진행 통로에 걸리는 점을 찾는다.
 def front_clearance_m(ranges, angle_min, angle_increment):
     """라이다 값에서 로봇이 지나갈 통로 안의 가장 가까운 앞쪽 물체까지 거리를 구한다."""
     ranges = np.asarray(ranges, dtype=np.float32)
@@ -163,6 +169,7 @@ def front_clearance_m(ranges, angle_min, angle_increment):
     return float(x[ahead].min()) if ahead.any() else math.inf
 
 
+# 카메라에서 얻은 점을 다른 좌표계로 회전·이동시킨 뒤 바닥 평면의 x와 y를 사용한다.
 def transform_xy(transform, x, y, z=0.0):
     """TF 변환을 적용하고 (x, y)만 돌려준다."""
     point = PointStamped()
@@ -173,6 +180,7 @@ def transform_xy(transform, x, y, z=0.0):
 
 # ---------------------------------------------------------------- 노드
 
+# 목표 수락을 기다리는 중에도 정지 요청이 올 수 있다. 나중에 받은 액션 핸들로 취소할 수 있게 기억한다.
 class _PendingGoal:
     """언도킹 요청 하나. 수락되기 전에 취소해도 수락되는 즉시 취소되게 한다."""
 
@@ -198,6 +206,7 @@ class _PendingGoal:
             self.handle.cancel_goal_async()
 
 
+# ROS 콜백은 등록 순서대로 한 번씩 실행되지 않는다. 구독은 데이터가 올 때, 타이머는 주기적으로 호출된다.
 class FollowRccar(Node):
 
     def __init__(self, node_name='follow_rccar'):
@@ -279,6 +288,8 @@ class FollowRccar(Node):
         self.rgb_sub = Subscriber(self, CompressedImage, 'oakd/rgb/image_raw/compressed',
                                   qos_profile=latest)
         self.depth_sub = Subscriber(self, Image, 'oakd/stereo/image_raw', qos_profile=latest)
+        # day3/3_3_d_depth_to_nav_goal_ts.py와 같은 근사 시각 동기화 방식이다.
+        # 각 입력을 최대 5개 보관하며 시간 차이 허용값은 0.1초다. V3.3은 깊이 입력만 압축 토픽으로 교체한다.
         self.sync = ApproximateTimeSynchronizer([self.rgb_sub, self.depth_sub], 5, 0.1)
         self.sync.registerCallback(self._on_frame)
 
@@ -286,6 +297,7 @@ class FollowRccar(Node):
         self.undock_client = None
         if self.stage != 'detect':
             self.cmd_pub = self.create_publisher(TwistStamped, 'cmd_vel', 1)
+        # 인계 모드에서 상태는 주기적으로 발행하고 제어권은 서비스 요청이 승인될 때만 받는다.
         if self.handoff:
             self.status_pub = self.create_publisher(String, 'follow_status', 1)
             self.create_timer(0.1, self.status_callback)
@@ -350,6 +362,7 @@ class FollowRccar(Node):
 
     # ------------------------------------------------------------ 데이터 받기
 
+    # waiting은 준비 대기, ready는 관측 준비, detected는 인계 가능한 감지, active는 제어권을 받은 상태다.
     def handoff_status(self):
         """대기 중에는 상태만 알리고 Nav2의 속도 명령에 개입하지 않는다."""
         if self.closing or self.handoff_stopped:
@@ -372,6 +385,7 @@ class FollowRccar(Node):
     def status_callback(self):
         self.status_pub.publish(String(data=self.handoff_status()))
 
+    # 접근 노드가 기존 주행을 취소하는 사이에 차가 사라질 수 있다. 서비스 요청을 받은 시점에 조건을 다시 본다.
     def takeover_callback(self, request, response):
         # Nav2 종료를 기다리는 동안 차가 사라졌다면 제자리 탐색도 시작하지 않는다.
         if self.handoff_status() != 'detected':
@@ -383,6 +397,7 @@ class FollowRccar(Node):
         self.get_logger().info(response.message)
         return response
 
+    # follow_event는 시작·중단과 같은 단발 명령이다. 자동 인계 모드가 시작되는 곳은 takeover_callback이다.
     def _on_event(self, msg):
         """시작(start)과 정지(stop) 이벤트를 받는다."""
         if self.closing:
@@ -425,9 +440,10 @@ class FollowRccar(Node):
     def _on_camera_info(self, msg):
         self.camera_info = msg
 
+    # 두 영상이 한 쌍으로 도착한 시각과 YOLO 처리가 끝난 시각은 다르다. V3.3에서 이 콜백을 재정의한다.
     def _on_frame(self, rgb_msg, depth_msg):
         if self.handoff:
-            # 시간 동기화와 별개로 RGB에 정렬된 깊이 영상과 최신 시각을 확인한다.
+            # 시간 동기화와 별개로 두 메시지의 좌표계 이름과 시각을 확인한다.
             stamp = self.get_clock().now()
             if (depth_msg.header.frame_id != rgb_msg.header.frame_id
                     or any(abs((stamp - Time.from_msg(msg.header.stamp)).nanoseconds)
@@ -443,12 +459,15 @@ class FollowRccar(Node):
 
     # ------------------------------------------------------------ RCcar 찾기
 
+    # 수업 day2/2_4_i_yolov8_obj_det_track.py는 model.track을 사용한다. 여기서는 상자를 검출하고
+    # 아래 FollowRccarTf가 기억한 위치와 비교해 추종 대상을 고른다.
     def _run_yolo(self, image):
         """대상 클래스의 [(신뢰도, (x1, y1, x2, y2)), ...]를 돌려준다."""
         result = self.model(image, classes=[self.class_id],
                             imgsz=704, conf=self.min_confidence, verbose=False)[0]
         return [(float(box.conf[0]), tuple(box.xyxy[0].tolist())) for box in result.boxes]
 
+    # 영상 한 쌍을 받아 카메라 정보 확인 → 상자 검출 → 거리 계산 → 위치 기억 순으로 처리한다.
     def _detect(self):
         """영상에서 RCcar를 찾아 거리와 방향을 sighting에 기록한다."""
         # 1) 최신 영상을 꺼낸다.
@@ -470,7 +489,8 @@ class FollowRccar(Node):
             return
         depth = self.bridge.imgmsg_to_cv2(depth_msg, desired_encoding='passthrough')
 
-        # 2) RGB와 depth가 같은 곳을 보는지 확인한다. 비율이 다르면 거리를 믿을 수 없다.
+        # 2) CameraInfo와 RGB 크기, RGB와 깊이 영상의 가로세로 비율을 검사한다.
+        # 크기가 맞아도 같은 물체의 픽셀이 겹치는지는 두 영상을 보고 따로 확인해야 한다.
         rgb_h, rgb_w = rgb.shape[:2]
         depth_h, depth_w = depth.shape[:2]
         if (info.width, info.height) != (rgb_w, rgb_h) or \
@@ -481,9 +501,10 @@ class FollowRccar(Node):
                 '로봇의 oakd_pro.yaml에서 RGB/Depth 정렬을 확인하세요.',
                 throttle_duration_sec=5.0)
             return
-        # 추론 완료 시각 대신 수신 시각으로 오래된 결과를 거른다.
+        # now는 영상 쌍에 기록한 시각이다. 통합 실행에서는 V3.3의 _on_frame이 수신 시각에서
+        # 두 영상 중 현재 ROS 시각과 차이가 큰 쪽의 시간차를 빼서 전송 지연도 반영한다.
 
-        # 3) 픽셀 위치를 각도로 바꾼다. 화면 가운데가 0, 왼쪽이 +
+        # 3) 상자 중심이 주점 cx에 있으면 방위각은 0 rad, 왼쪽이면 양수다.
         fx, cx = info.k[0], info.k[2]
         scale = depth_w / rgb_w
         found = []
@@ -496,6 +517,8 @@ class FollowRccar(Node):
             distance = z / math.cos(bearing) if z is not None else None
             # RGB 광학 프레임에서 박스 중심을 3차원 점으로 역투영한다.
             u, v = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+            # 카메라 내부 행렬 K에서 fx, fy는 픽셀 단위 초점거리, cx, cy는 주점이다.
+            # 예를 들어 u가 cx와 같으면 광학 좌표 X는 0이다. 로봇 기준의 전방 축과 카메라의 Z축은 TF로 연결한다.
             point = None if z is None else (
                 (u - cx) * z / fx, (v - info.k[5]) * z / info.k[4], z)
             found.append((confidence, distance, bearing, point))
@@ -538,6 +561,7 @@ class FollowRccar(Node):
                               (255, 255, 255), 2)
             self.view = np.hstack((rgb, heat))
 
+    # 이 기본 구현은 관측 시각과 연속 검출 수를 갱신한다. 아래 자식 클래스가 같은 이름으로 대상 선택 과정을 추가한다.
     def _remember(self, found, now, header):
         """찾은 것 중 한 대를 골라 sighting에 기록한다. 연속으로 본 횟수(hits)도 센다."""
         last = self.sighting
@@ -564,6 +588,7 @@ class FollowRccar(Node):
 
     # ------------------------------------------------------------ 로봇 움직이기
 
+    # 대기와 종료 등 공통 상태를 처리한다. 통합 추종 중 영상이 늦을 때의 처리는 V3.4에서 먼저 확인한다.
     def _control(self):
         """0.05초마다 현재 상태에 맞는 속도를 정해 보낸다."""
         if self.closing and self.state != IDLE:
@@ -584,6 +609,7 @@ class FollowRccar(Node):
         else:
             self._follow_step()
 
+    # 직접 속도를 발행하는 지점이다. speed는 전진 속도(m/s), turn은 회전 속도(rad/s)다.
     def _drive(self, speed, turn):
         if self.cmd_pub is None:
             return
@@ -601,6 +627,7 @@ class FollowRccar(Node):
         msg.twist.angular.z = float(turn)
         self.cmd_pub.publish(msg)
 
+    # 상태를 종료하고 정지 명령을 처리한다. 현장에서는 바퀴가 실제로 멈췄는지도 확인한다.
     def _finish(self, reason):
         """로봇을 멈추고 대기 상태로 돌아간다."""
         if self.handoff:
@@ -655,6 +682,7 @@ class FollowRccar(Node):
 
     # --- 탐색
 
+    # 유실 직전의 관측을 새 탐색의 성공으로 오해하지 않도록 탐색 시작 시각을 새로 잡는다.
     def _start_search(self):
         self.search_start = time.monotonic()
         self.sighting = None
@@ -664,6 +692,7 @@ class FollowRccar(Node):
         self.searched_angle = 0.0
         self.get_logger().info(f'{self.target_class}를 찾는 중입니다.')
 
+    # 회전 한도는 명령으로 누적한 양이다. 미끄러짐이 있으면 실제 바퀴가 만든 회전량과 다를 수 있다.
     def _search_step(self):
         """제자리에서 돌며 찾는다. 보이면 그쪽을 바라보며 확인한다."""
         target = self._current_target()
@@ -686,6 +715,7 @@ class FollowRccar(Node):
 
     # --- 추적
 
+    # 기본 구현의 직접 제어다. V3.5의 Nav2 추종 경로는 V3.3의 같은 이름 함수에서 확인한다.
     def _follow_step(self):
         """거리와 방향을 유지하며 쫓아간다."""
         if self._is_lost():
@@ -719,6 +749,7 @@ class FollowRccar(Node):
             f'속도 {speed:.2f} m/s{blocked}', throttle_duration_sec=1.0)
 
 
+# 로봇이 움직이면 같은 물체도 화면에서 위치가 바뀐다. 촬영 시점에 odom에 옮겨 두면 현재 로봇 위치와 비교할 수 있다.
 class FollowRccarTf(FollowRccar):
 
     def __init__(self):
@@ -728,13 +759,13 @@ class FollowRccarTf(FollowRccar):
         self.misses = 0                 # RCcar가 없는 영상을 연속으로 받은 횟수
         self.odom_time = -math.inf      # 마지막으로 odom을 받은 시각
 
-        # TransformListener는 /tf만 읽지만 로봇은 /robot3/tf로 보낸다. 그래서 직접 구독한다.
+        # 여기서는 로봇별 TF를 직접 구독해 변환을 저장하고 odom 갱신 시각도 기록한다.
         # 이름 앞에 "/"가 없으므로 __ns:=/robot3이면 자동으로 /robot3/tf가 된다.
         self.tf_buffer = Buffer()
         group = MutuallyExclusiveCallbackGroup()
         self.create_subscription(TFMessage, 'tf', self._on_tf, QoSProfile(depth=100),
                                  callback_group=group)
-        # tf_static은 한 번만 발행되므로, 늦게 켜도 받을 수 있는 설정(transient local)을 쓴다.
+        # 정적 변환은 자주 발행되지 않아 늦게 구독해도 이전 값을 받도록 transient local을 쓴다.
         self.create_subscription(
             TFMessage, 'tf_static', self._on_tf_static,
             QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL),
@@ -754,6 +785,8 @@ class FollowRccarTf(FollowRccar):
 
     # ------------------------------------------------------------ 1. 카메라 → odom
 
+    # 최근 기억이 있으면 그 점에 가장 가까운 후보를 선택하고 기억이 오래됐으면 신뢰도를 사용한다.
+    # 비슷한 차가 서로 교차할 때 동일한 차라는 보장은 없다.
     def _remember(self, found, now, header):
         """찾은 RCcar의 위치를 odom 좌표로 바꿔 기억한다."""
         self.misses = 0 if found else self.misses + 1
@@ -761,19 +794,20 @@ class FollowRccarTf(FollowRccar):
         transform = self._camera_to_odom(header) if measured else None
         if transform is None:
             self.target_xy = None
-            # 거리나 TF가 없으면 기존 방식(마지막으로 본 방향)만 기록한다.
+            # 기본 클래스에 후보 처리를 맡긴다. odom 위치가 없으면 _current_target에서 거리를 None으로 돌려준다.
             super()._remember(found, now, header)
             return
 
         candidates = [(f, transform_xy(transform, *f[3])) for f in measured]
         if self.target_xy is not None and now - self.target_time < MEMORY_TIMEOUT_S:
-            # 여러 대가 보이면 기억한 위치와 가장 가까운 것이 쫓던 RCcar다.
+            # 여러 대가 보이면 직전 위치와 가장 가까운 차를 같은 대상으로 가정한다.
             chosen, xy = min(candidates, key=lambda c: math.dist(c[1], self.target_xy))
         else:
             chosen, xy = max(candidates, key=lambda c: c[0][0])
         super()._remember([chosen], now, header)
         self.target_xy, self.target_time = xy, now
 
+    # 촬영 후 로봇이 회전했더라도 관측 당시의 방향을 사용하려고 영상의 stamp로 변환을 조회한다.
     def _camera_to_odom(self, header):
         """사진을 찍은 시각의 카메라 → odom 변환. 구할 수 없으면 None."""
         try:
@@ -787,6 +821,7 @@ class FollowRccarTf(FollowRccar):
 
     # ------------------------------------------------------------ 2. odom → 로봇
 
+    # 이번에는 현재 로봇 기준으로 바꾼다. hypot(x,y)는 평면 거리, atan2(y,x)는 차량을 바라볼 방향이다.
     def _current_target(self):
         """기억한 위치가 지금 로봇에서 몇 m, 어느 방향인지 계산한다."""
         now = time.monotonic()
@@ -812,6 +847,7 @@ class FollowRccarTf(FollowRccar):
         x, y = transform_xy(transform, *xy)
         return Sighting(last.time, math.hypot(x, y), math.atan2(y, x), last.hits)
 
+    # 새 영상이 계속 들어오면서 차가 여러 번 빠진 경우다. 영상 자체가 끊기면 V3.4에서 별도로 멈춘다.
     def _is_lost(self):
         """영상이 안 온 것과, 영상은 왔는데 RCcar가 없는 것을 구분한다."""
         return self.misses >= LOST_MIN_MISSES and self._age() > LOST_TIMEOUT_S
